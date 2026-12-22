@@ -1,0 +1,7 @@
+*.o
+*.d
+/tuisheet
+/config.h
+refs/
+*.tar
+*.tar.gz

@@ -1,0 +1,178 @@
+#include "edit.h"
+#include "util.h"
+
+#include <string.h>
+#include <stdio.h>
+
+#define CELLREF_BUF_SIZE 32
+#define COLNAME_BUF_SIZE 16
+
+static void
+make_cell_ref(int row, int col, char *output, size_t output_size)
+{
+	char column_name[COLNAME_BUF_SIZE];
+
+	col_to_name(col, column_name, sizeof(column_name));
+	snprintf(output, output_size, "%s%d", column_name, row + 1);
+}
+
+void
+edit_clear(UI *ui)
+{
+	ui->editbuf[0] = '\0';
+	ui->edit_len = 0;
+	ui->edit_cursor = 0;
+	ui->point_mode = 0;
+	ui->point_anchor = 0;
+	ui->ref_start = 0;
+	ui->ref_len = 0;
+	ui->point_row = ui->cur_row;
+	ui->point_col = ui->cur_col;
+}
+
+void
+edit_set(UI *ui, const char *text)
+{
+	size_t length;
+
+	edit_clear(ui);
+	if (!text)
+		return;
+
+	length = strlen(text);
+	if (length >= sizeof(ui->editbuf))
+		length = sizeof(ui->editbuf) - 1;
+	memcpy(ui->editbuf, text, length);
+	ui->editbuf[length] = '\0';
+	ui->edit_len = (int)length;
+	ui->edit_cursor = (int)length;
+}
+
+void
+edit_insert_char(UI *ui, char character)
+{
+	if (ui->edit_len + 1 >= (int)sizeof(ui->editbuf))
+		return;
+
+	memmove(ui->editbuf + ui->edit_cursor + 1,
+	        ui->editbuf + ui->edit_cursor,
+	        (size_t)(ui->edit_len - ui->edit_cursor) + 1);
+	ui->editbuf[ui->edit_cursor] = character;
+	ui->edit_len++;
+	ui->edit_cursor++;
+}
+
+void
+edit_delete_back(UI *ui)
+{
+	if (ui->edit_cursor <= 0)
+		return;
+
+	memmove(ui->editbuf + ui->edit_cursor - 1,
+	        ui->editbuf + ui->edit_cursor,
+	        (size_t)(ui->edit_len - ui->edit_cursor) + 1);
+	ui->edit_cursor--;
+	ui->edit_len--;
+}
+
+int
+edit_can_pick_ref(const char *buffer, int cursor)
+{
+	char previous;
+
+	if (!buffer || buffer[0] != '=' || cursor <= 0)
+		return 0;
+	if (cursor == 1)
+		return 1;
+
+	previous = buffer[cursor - 1];
+	return previous == '=' || previous == '+' || previous == '-' ||
+	       previous == '*' || previous == '/' || previous == '(';
+}
+
+void
+edit_start_ref_pick(UI *ui)
+{
+	ui->point_mode = 1;
+	ui->point_anchor = 0;
+	ui->point_row = ui->cur_row;
+	ui->point_col = ui->cur_col;
+	ui->ref_start = ui->edit_cursor;
+	ui->ref_len = 0;
+}
+
+void
+edit_end_ref_pick(UI *ui)
+{
+	ui->point_mode = 0;
+	ui->point_anchor = 0;
+	ui->ref_start = ui->edit_cursor;
+	ui->ref_len = 0;
+}
+
+void
+edit_move_ref_pick(UI *ui, KeyType key_type)
+{
+	switch (key_type) {
+	case KEY_UP:
+		ui->point_row = MAX(ui->point_row - 1, 0);
+		break;
+	case KEY_DOWN:
+		ui->point_row = MIN(ui->point_row + 1, MAX_ROW);
+		break;
+	case KEY_LEFT:
+		ui->point_col = MAX(ui->point_col - 1, 0);
+		break;
+	case KEY_RIGHT:
+		ui->point_col = MIN(ui->point_col + 1, MAX_COL);
+		break;
+	default:
+		break;
+	}
+}
+
+void
+edit_update_ref_pick(UI *ui)
+{
+	char reference[CELLREF_BUF_SIZE];
+	int reference_length;
+	int start;
+	int old_length;
+	int new_length;
+
+	make_cell_ref(ui->point_row, ui->point_col, reference, sizeof(reference));
+	reference_length = (int)strlen(reference);
+
+	if (ui->point_anchor) {
+		start = MIN(MAX(ui->ref_start, 0), ui->edit_len);
+		old_length = MIN(MAX(ui->ref_len, 0), ui->edit_len - start);
+	} else {
+		start = ui->edit_cursor;
+		old_length = 0;
+	}
+
+	new_length = ui->edit_len - old_length + reference_length;
+	if (new_length >= (int)sizeof(ui->editbuf))
+		return;
+
+	memmove(ui->editbuf + start + reference_length,
+	        ui->editbuf + start + old_length,
+	        (size_t)(ui->edit_len - (start + old_length)) + 1);
+	memcpy(ui->editbuf + start, reference, (size_t)reference_length);
+
+	ui->edit_len = new_length;
+	ui->ref_start = start;
+	ui->ref_len = reference_length;
+	ui->edit_cursor = start + reference_length;
+	ui->point_anchor = 1;
+}
+
+void
+edit_refresh_ref_pick(UI *ui)
+{
+	if (ui->editbuf[0] == '=' &&
+	    edit_can_pick_ref(ui->editbuf, ui->edit_cursor))
+		edit_start_ref_pick(ui);
+	else
+		edit_end_ref_pick(ui);
+}
