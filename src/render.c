@@ -8,6 +8,10 @@
 #define HEADER_ROW       1
 #define GRID_START_ROW   2
 
+#define STYLE_HEADER "\x1b[7m"     /* inverso: cabeceras normales */
+#define STYLE_ACTIVE "\x1b[47;30m" /* blanco: fila/columna/celda actual */
+#define STYLE_RESET  "\x1b[0m"
+
 #define COLNAME_BUF_SIZE    16
 #define CELLREF_BUF_SIZE    32
 #define DISPLAY_BUF_SIZE    128
@@ -25,7 +29,18 @@ grid_data_rows(UI *ui)
 static int
 grid_data_cols(UI *ui)
 {
-	return MAX(1, (ui->cols - ROWNUM_WIDTH) / COL_WIDTH);
+	int available = ui->cols - ROWNUM_WIDTH;
+	int count = 0;
+	int col = ui->view_col;
+
+	while (col <= MAX_COL && available >= sheet_get_col_width(ui->sheet, col)) {
+		available -= sheet_get_col_width(ui->sheet, col);
+		count++;
+		col++;
+	}
+	if (count == 0)
+		count = 1;
+	return count;
 }
 
 static void
@@ -38,6 +53,16 @@ visual_bounds(UI *ui, int *row_start, int *col_start, int *row_end,
 	*col_end = MAX(ui->anchor_col, ui->cur_col);
 }
 
+static void
+ref_pick_bounds(const UI *ui, int *row_start, int *col_start, int *row_end,
+                int *col_end)
+{
+	*row_start = MIN(ui->point_anchor_row, ui->point_row);
+	*row_end = MAX(ui->point_anchor_row, ui->point_row);
+	*col_start = MIN(ui->point_anchor_col, ui->point_col);
+	*col_end = MAX(ui->point_anchor_col, ui->point_col);
+}
+
 static const char *
 mode_label(const UI *ui)
 {
@@ -45,24 +70,35 @@ mode_label(const UI *ui)
 		return "[NORMAL]";
 	if (ui->mode == MODE_VISUAL)
 		return "[VISUAL]";
-	if (ui->phase == INSERT_EDIT)
-		return ui->point_mode ? "[INSERT:REF]" : "[INSERT:EDIT]";
-	return "[INSERT]";
+	if (ui->mode == MODE_COMMAND)
+		return "[COMMAND]";
+	if (ui->mode == MODE_SEARCH)
+		return "[SEARCH]";
+	return ui->point_mode ? "[INSERT:REF]" : "[INSERT:EDIT]";
 }
 
 static const char *
 help_text(const UI *ui)
 {
+	static char command_line[EDITBUF_SIZE + 2];
+
+	if (ui->status[0] != '\0')
+		return ui->status;
 	if (ui->mode == MODE_NORMAL)
-		return " i insert | v visual | arrows move | Ctrl-Q quit ";
+		return " i insert | e edit | = formula(ref) | v visual | y copy | d cut | p paste | / search | n/N next | : cmd | Ctrl-S save | Ctrl-Q quit ";
 	if (ui->mode == MODE_VISUAL)
-		return " arrows select | Esc normal | Ctrl-Q quit ";
-	if (ui->phase == INSERT_EDIT) {
-		if (ui->point_mode)
-			return " arrows pick reference | Esc exits ref pick | Enter confirm | Ctrl-Q quit ";
-		return " Enter commit/down | Tab commit/right | Esc cancel | Ctrl-Q quit ";
+		return " arrows select | y copy | d cut | p paste | / search | : command | Esc normal | Ctrl-S save | Ctrl-Q quit ";
+	if (ui->mode == MODE_COMMAND) {
+		snprintf(command_line, sizeof(command_line), ":%s", ui->commandbuf);
+		return command_line;
 	}
-	return " type to edit | = formula | Esc normal | Ctrl-Q quit ";
+	if (ui->mode == MODE_SEARCH) {
+		snprintf(command_line, sizeof(command_line), "/%s", ui->searchbuf);
+		return command_line;
+	}
+	if (ui->point_mode)
+		return " arrows pick reference | Shift+arrows select range | Shift+Tab edit text | Esc exits ref pick | Enter confirm | Ctrl-Q quit ";
+	return " Enter commit/down | Tab commit/right | Shift+Tab pick ref | Esc cancel | Ctrl-S save | Ctrl-Q quit ";
 }
 
 static void
@@ -145,32 +181,49 @@ draw_formula_bar(UI *ui, const char *cell_name, const char *content,
 static void
 render_column_headers(UI *ui, int view_cols)
 {
+	int used_width = ROWNUM_WIDTH;
+
 	term_move(HEADER_ROW, 0);
-	term_printf("\x1b[7m");
+	term_printf(STYLE_HEADER);
 	for (int column = 0; column < ROWNUM_WIDTH; column++)
 		term_write(" ", 1);
+	term_printf(STYLE_RESET);
 	for (int column = 0; column < view_cols; column++) {
+		int sheet_col = ui->view_col + column;
+		int col_width = sheet_get_col_width(ui->sheet, sheet_col);
 		char header_name[COLNAME_BUF_SIZE];
-		char header_text[CELL_TEXT_BUF_SIZE];
-		int header_length;
+		int name_length;
+		int left_padding;
+		int right_padding;
 
-		col_to_name(ui->view_col + column, header_name, sizeof(header_name));
-		snprintf(header_text, sizeof(header_text), "%-*s", COL_WIDTH,
-		         header_name);
-		header_length = MIN((int)strlen(header_text), COL_WIDTH);
-		term_write(header_text, (size_t)header_length);
-		for (int pad = header_length; pad < COL_WIDTH; pad++)
+		col_to_name(sheet_col, header_name, sizeof(header_name));
+		name_length = (int)strlen(header_name);
+		if (name_length > col_width)
+			name_length = col_width;
+		left_padding = (col_width - name_length) / 2;
+		right_padding = col_width - left_padding - name_length;
+
+		/* Blanco en el header de la columna actual. */
+		term_printf(sheet_col == ui->cur_col ? STYLE_ACTIVE : STYLE_HEADER);
+		for (int pad = 0; pad < left_padding; pad++)
 			term_write(" ", 1);
+		term_write(header_name, (size_t)name_length);
+		for (int pad = 0; pad < right_padding; pad++)
+			term_write(" ", 1);
+		term_printf(STYLE_RESET);
+		used_width += col_width;
 	}
-	for (int column = ROWNUM_WIDTH + view_cols * COL_WIDTH;
-	     column < ui->cols; column++)
+	term_printf(STYLE_HEADER);
+	for (int column = used_width; column < ui->cols; column++)
 		term_write(" ", 1);
-	term_printf("\x1b[0m");
+	term_printf(STYLE_RESET);
 }
 
 static void
 render_grid(UI *ui, int view_rows, int view_cols,
-            int row_start, int col_start, int row_end, int col_end)
+            int row_start, int col_start, int row_end, int col_end,
+            int point_row_start, int point_col_start,
+            int point_row_end, int point_col_end)
 {
 	char display_buffer[DISPLAY_BUF_SIZE];
 
@@ -181,42 +234,68 @@ render_grid(UI *ui, int view_rows, int view_cols,
 		term_move(GRID_START_ROW + row_index, 0);
 		snprintf(row_label, sizeof(row_label), "%*d ", ROWNUM_WIDTH - 1,
 		         sheet_row + 1);
-		term_printf("\x1b[7m");
+		/* Blanco en el número de la fila actual. */
+		term_printf(sheet_row == ui->cur_row ? STYLE_ACTIVE : STYLE_HEADER);
 		term_write(row_label, strlen(row_label));
-		term_printf("\x1b[0m");
+		term_printf(STYLE_RESET);
 
 		for (int col_index = 0; col_index < view_cols; col_index++) {
 			int sheet_col = ui->view_col + col_index;
+			int col_width = sheet_get_col_width(ui->sheet, sheet_col);
 			Cell *cell = sheet_get_cell(ui->sheet, sheet_row, sheet_col);
-			const char *cell_display = sheet_cell_display(cell,
-			                                              display_buffer,
-			                                              sizeof(display_buffer));
 			char cell_text[CELL_TEXT_BUF_SIZE];
 			int is_current = (sheet_row == ui->cur_row &&
 			                  sheet_col == ui->cur_col);
+			int is_editing_cell = (is_current &&
+			                       ui->mode == MODE_INSERT);
+			const char *cell_display = is_editing_cell ? ui->editbuf :
+			                          sheet_cell_display(cell,
+			                                             display_buffer,
+			                                             sizeof(display_buffer));
 			int is_point = (ui->mode == MODE_INSERT &&
-			                ui->phase == INSERT_EDIT &&
 			                ui->point_mode &&
 			                sheet_row == ui->point_row &&
 			                sheet_col == ui->point_col);
+			int is_point_range = (ui->mode == MODE_INSERT &&
+			                      ui->point_mode &&
+			                      ui->point_range &&
+			                      BETWEEN(sheet_row, point_row_start, point_row_end) &&
+			                      BETWEEN(sheet_col, point_col_start, point_col_end));
 			int is_selected = (ui->mode == MODE_VISUAL &&
 			                   BETWEEN(sheet_row, row_start, row_end) &&
 			                   BETWEEN(sheet_col, col_start, col_end));
+			int is_visual_range = (ui->mode == MODE_VISUAL &&
+			                       (ui->anchor_row != ui->cur_row ||
+			                        ui->anchor_col != ui->cur_col));
+			int is_active_in_range = (is_point_range && is_point) ||
+			                         (is_visual_range && is_selected && is_current);
 
 			snprintf(cell_text, sizeof(cell_text), "%-*.*s",
-			         COL_WIDTH, COL_WIDTH - 1,
+			         col_width, col_width - 1,
 			         cell_display ? cell_display : "");
 
-			if (is_point)
-				term_printf("\x1b[42;30m");
-			else if (is_selected)
+			if (is_active_in_range)
+				term_printf("\x1b[104;30m");
+			else if (is_point || is_point_range || is_selected)
 				term_printf("\x1b[44;30m");
 			else if (is_current)
-				term_printf("\x1b[47;30m");
+				term_printf(STYLE_ACTIVE);
+			else {
+				if (cell && cell->has_bg)
+					term_printf("\x1b[48;2;%u;%u;%um",
+					            (unsigned int)cell->bg_red,
+					            (unsigned int)cell->bg_green,
+					            (unsigned int)cell->bg_blue);
+				if (cell && cell->has_fg)
+					term_printf("\x1b[38;2;%u;%u;%um",
+					            (unsigned int)cell->fg_red,
+					            (unsigned int)cell->fg_green,
+					            (unsigned int)cell->fg_blue);
+			}
 
-			term_write(cell_text, (size_t)COL_WIDTH);
+			term_write(cell_text, (size_t)col_width);
 
-			if (is_point || is_selected || is_current)
+			if (is_active_in_range || is_point || is_point_range || is_selected || is_current || (cell && (cell->has_bg || cell->has_fg)))
 				term_printf("\x1b[0m");
 		}
 		term_printf("\x1b[K");
@@ -230,10 +309,20 @@ render_help_line(UI *ui, int view_rows)
 }
 
 static void
-place_cursor(int editing, int cursor_col)
+place_cursor(UI *ui, int editing, int cursor_col)
 {
 	if (editing) {
 		term_move(FORMULA_BAR_ROW, cursor_col);
+		term_hide_cursor(0);
+		return;
+	}
+	if (ui->mode == MODE_COMMAND) {
+		term_move(GRID_START_ROW + grid_data_rows(ui), 1 + ui->command_cursor);
+		term_hide_cursor(0);
+		return;
+	}
+	if (ui->mode == MODE_SEARCH) {
+		term_move(GRID_START_ROW + grid_data_rows(ui), 1 + ui->search_cursor);
 		term_hide_cursor(0);
 		return;
 	}
@@ -256,6 +345,10 @@ render_ui(UI *ui)
 	int row_end;
 	int col_start;
 	int col_end;
+	int point_row_start = 0;
+	int point_row_end = 0;
+	int point_col_start = 0;
+	int point_col_end = 0;
 	int editing;
 	int cursor_col = 0;
 
@@ -264,6 +357,8 @@ render_ui(UI *ui)
 	view_rows = grid_data_rows(ui);
 	view_cols = grid_data_cols(ui);
 	visual_bounds(ui, &row_start, &col_start, &row_end, &col_end);
+	ref_pick_bounds(ui, &point_row_start, &point_col_start,
+	                &point_row_end, &point_col_end);
 
 	term_hide_cursor(1);
 
@@ -276,14 +371,15 @@ render_ui(UI *ui)
 	content = (current_cell && current_cell->formula &&
 	           current_cell->formula[0]) ? current_cell->formula :
 	                                      display_text;
-	editing = (ui->mode == MODE_INSERT && ui->phase == INSERT_EDIT);
+	editing = (ui->mode == MODE_INSERT);
 	bar_content = editing ? ui->editbuf : content;
 	draw_formula_bar(ui, cell_name, bar_content, editing, &cursor_col);
 
 	render_column_headers(ui, view_cols);
-	render_grid(ui, view_rows, view_cols, row_start, col_start, row_end, col_end);
+	render_grid(ui, view_rows, view_cols, row_start, col_start, row_end, col_end,
+	            point_row_start, point_col_start, point_row_end, point_col_end);
 	render_help_line(ui, view_rows);
-	place_cursor(editing, cursor_col);
+	place_cursor(ui, editing, cursor_col);
 
 	term_flush();
 }

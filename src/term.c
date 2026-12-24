@@ -15,6 +15,7 @@
 #define DEFAULT_COLS      80
 #define ESC_BYTE          0x1b
 #define CTRL_Q_BYTE       17
+#define CTRL_S_BYTE       19
 #define BACKSPACE_DEL     0x7f
 #define BACKSPACE_BS      0x08
 #define ASCII_PRINT_MIN   32
@@ -284,14 +285,42 @@ term_read_key(Key *key)
 			case 'D': key->type = KEY_LEFT; return 0;
 			case 'H': key->type = KEY_HOME; return 0;
 			case 'F': key->type = KEY_END; return 0;
-			case '1': /* Home ~ */
+			case 'Z': key->type = KEY_SHIFT_TAB; return 0;
+			case '1': /* Home ~ / CSI 1;2X (shift+arrow) */
 			case '3': /* Delete ~ */
 			case '4': /* End ~ */
 			{
-				unsigned char tilde;
+				unsigned char fourth;
 
-				if (read_byte_timed(&tilde) && tilde != '~')
-					unread_bytes(&tilde, 1);
+				if (!read_byte_timed(&fourth)) {
+					key->type = (third == '1') ? KEY_HOME :
+					          (third == '3') ? KEY_DELETE : KEY_END;
+					return 0;
+				}
+				if (fourth == '~') {
+					key->type = (third == '1') ? KEY_HOME :
+					          (third == '3') ? KEY_DELETE : KEY_END;
+					return 0;
+				}
+				if (third == '1' && fourth == ';') {
+					unsigned char modifier = 0;
+					unsigned char direction = 0;
+
+					if (read_byte_timed(&modifier) && read_byte_timed(&direction) &&
+					    modifier == '2') {
+						switch (direction) {
+						case 'A': key->type = KEY_SHIFT_UP; return 0;
+						case 'B': key->type = KEY_SHIFT_DOWN; return 0;
+						case 'C': key->type = KEY_SHIFT_RIGHT; return 0;
+						case 'D': key->type = KEY_SHIFT_LEFT; return 0;
+						default: break;
+						}
+					}
+					/* Unknown/partial CSI 1;... sequence: ignore safely. */
+					key->type = KEY_NONE;
+					return 0;
+				}
+				unread_bytes(&fourth, 1);
 				key->type = (third == '1') ? KEY_HOME :
 				          (third == '3') ? KEY_DELETE : KEY_END;
 				return 0;
@@ -336,6 +365,7 @@ term_read_key(Key *key)
 	if (byte == '\t') { key->type = KEY_TAB; return 0; }
 	if (byte == BACKSPACE_DEL || byte == BACKSPACE_BS) { key->type = KEY_BACKSPACE; return 0; }
 	if (byte == CTRL_Q_BYTE) { key->type = KEY_CTRL_Q; return 0; }
+	if (byte == CTRL_S_BYTE) { key->type = KEY_CTRL_S; return 0; }
 
 	if (byte >= ASCII_PRINT_MIN && byte < ASCII_PRINT_MAX) {
 		key->type = KEY_CHAR;

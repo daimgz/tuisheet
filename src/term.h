@@ -8,6 +8,7 @@ typedef enum {
 	KEY_CHAR,
 	KEY_ENTER,
 	KEY_TAB,
+	KEY_SHIFT_TAB,
 	KEY_BACKSPACE,
 	KEY_DELETE,
 	KEY_ESC,
@@ -17,7 +18,12 @@ typedef enum {
 	KEY_RIGHT,
 	KEY_HOME,
 	KEY_END,
-	KEY_CTRL_Q
+	KEY_SHIFT_UP,
+	KEY_SHIFT_DOWN,
+	KEY_SHIFT_LEFT,
+	KEY_SHIFT_RIGHT,
+	KEY_CTRL_Q,
+	KEY_CTRL_S
 } KeyType;
 
 typedef struct {
