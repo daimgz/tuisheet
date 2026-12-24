@@ -72,7 +72,7 @@ typedef struct {
 	int cut;
 	int src_row;
 	int src_col;
-	ClipboardCell cells[CLIPBOARD_MAX_ROWS][CLIPBOARD_MAX_COLS];
+	ClipboardCell *cells;
 } Clipboard;
 
 typedef enum {

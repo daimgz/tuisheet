@@ -33,7 +33,7 @@ Este documento registra mejoras posibles sin afirmar que todas sean prioridad in
 
 - Riesgo: `Clipboard.cells[256][64]` es fija y puede reservar gran parte del UI aunque esté vacío.
 - Mejora: asignar un array lineal con `rows * cols` al copiar.
-- Estado: pendiente.
+- Estado: implementado (`Clipboard.cells` es `ClipboardCell *` y se asigna con `ecalloc(rows * cols, ...)`; se libera al reemplazar el portapapeles y al salir).
 
 ## 6. Undo/redo con límite de memoria
 

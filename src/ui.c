@@ -404,10 +404,14 @@ do_redo(UI *ui)
 static void
 clipboard_free(Clipboard *clipboard)
 {
-	for (int row = 0; row < clipboard->rows; row++) {
-		for (int col = 0; col < clipboard->cols; col++)
-			free(clipboard->cells[row][col].formula);
+	if (clipboard->cells) {
+		int count = clipboard->rows * clipboard->cols;
+
+		for (int index = 0; index < count; index++)
+			free(clipboard->cells[index].formula);
+		free(clipboard->cells);
 	}
+	clipboard->cells = NULL;
 	clipboard->rows = 0;
 	clipboard->cols = 0;
 	clipboard->valid = 0;
@@ -456,6 +460,7 @@ copy_selection(UI *ui, int cut_mode)
 	}
 
 	clipboard_free(&ui->clipboard);
+	ui->clipboard.cells = ecalloc((size_t)(rows * cols), sizeof(ClipboardCell));
 	ui->clipboard.rows = rows;
 	ui->clipboard.cols = cols;
 	ui->clipboard.valid = 1;
@@ -464,8 +469,9 @@ copy_selection(UI *ui, int cut_mode)
 	ui->clipboard.src_col = col_start;
 	for (int row = 0; row < rows; row++) {
 		for (int col = 0; col < cols; col++) {
+			int index = row * cols + col;
 			Cell *cell = sheet_get_cell(ui->sheet, row_start + row, col_start + col);
-			clipboard_capture_cell(&ui->clipboard.cells[row][col], cell);
+			clipboard_capture_cell(&ui->clipboard.cells[index], cell);
 		}
 	}
 	return 0;
@@ -588,7 +594,7 @@ paste_clipboard(UI *ui)
 		/* Paste moved cells; remap refs inside them that pointed into source range. */
 		for (int row = 0; row < ui->clipboard.rows; row++) {
 			for (int col = 0; col < ui->clipboard.cols; col++) {
-				ClipboardCell temp = ui->clipboard.cells[row][col];
+				ClipboardCell temp = ui->clipboard.cells[row * ui->clipboard.cols + col];
 				char remapped[EDITBUF_SIZE];
 
 				if (temp.formula && temp.formula[0] == '=') {
@@ -607,7 +613,7 @@ paste_clipboard(UI *ui)
 		for (int row = 0; row < ui->clipboard.rows; row++) {
 			for (int col = 0; col < ui->clipboard.cols; col++) {
 				apply_clipboard_cell(ui, dest_row + row, dest_col + col,
-				                     &ui->clipboard.cells[row][col],
+				                     &ui->clipboard.cells[row * ui->clipboard.cols + col],
 				                     row_delta, col_delta, 1);
 			}
 		}
@@ -1703,4 +1709,5 @@ ui_run(UI *ui)
 		}
 		render_ui(ui);
 	}
+	clipboard_free(&ui->clipboard);
 }

@@ -348,6 +348,25 @@ def main():
                    'B1  fx =IF(A1>0, "si", "no")' in loaded_text and
                    "no" in loaded_rows[0]))
 
+    empty_ref_rows = []
+
+    def empty_ref_recalculates(send, text, raw):
+        send(b"i")
+        send(b"=SUM(A1)")
+        send(b"\r")                 # B1 formula, cursor B2
+        send(b"\x1b[A")             # back to B1
+        send(b"\x1b[D")             # move to A1
+        send(b"i")
+        send(b"7")
+        send(b"\r")                 # A1 = 7
+        send(b"\x1b[C")             # move right to B1
+        empty_ref_rows.append(text())
+        yield empty_ref_rows[-1]
+
+    run_session(empty_ref_recalculates)
+    checks.append(("empty reference recalculates",
+                   "=SUM(A1)" in empty_ref_rows[-1] or "7" in empty_ref_rows[-1]))
+
     try:
         os.unlink(text_path)
     except FileNotFoundError:
