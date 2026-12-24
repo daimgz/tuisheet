@@ -15,17 +15,23 @@ typedef struct {
 	int cap;
 } RefList;
 
-void reflist_init(RefList *r);
-void reflist_push(RefList *r, int row, int col);
-void reflist_free(RefList *r);
-void reflist_unique(RefList *r);
+void reflist_init(RefList *reflist);
+void reflist_push(RefList *reflist, int row, int col);
+void reflist_free(RefList *reflist);
+void reflist_unique(RefList *reflist);
 
 /* Evaluate an expression without the leading '='. Always leaves out ready
  * to use; errors are represented as TYPE_ERR. If refs is not NULL, it receives
  * the referenced cells (may be empty). */
-void formula_eval(Sheet *s, const char *expr, Value *out, RefList *refs);
+void formula_eval(Sheet *sheet, const char *expr, Value *out, RefList *refs);
 
 /* Parse A1 or $B$2. Returns 0 on success. */
-int parse_cell_ref(const char *p, const char **end, int *row, int *col);
+int parse_cell_ref(const char *text, const char **end, int *row_out, int *col_out);
+/* Rewrites formula refs by delta (for copy/paste). Respects $ absolutes. */
+void formula_shift_refs(const char *src, char *dst, size_t dst_size, int row_delta, int col_delta);
+/* Remaps refs pointing inside [src_row0..src_row1]x[src_col0..src_col1] to destination starting at (dst_row0,dst_col0). Used for cut/move. */
+void formula_remap_refs(const char *src, char *dst, size_t dst_size,
+                        int src_row0, int src_col0, int src_row1, int src_col1,
+                        int dst_row0, int dst_col0);
 
 #endif
