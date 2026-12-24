@@ -4,17 +4,18 @@ Este documento registra mejoras posibles sin afirmar que todas sean prioridad in
 
 ## 1. Evitar celdas creadas solo por referencias
 
-- Riesgo: `set_sources()` crea una `Cell` para cada referencia mediante `sheet_get_or_create_cell()`, aunque la referencia apunte a una celda vacía.
-- Mejora: resolver referencias con `sheet_get_cell()` y crear celdas fuente solo si una operación necesita almacenar un valor o estilo.
-- Riesgo a preservar: el grafo debe seguir incluyendo dependencias aunque la celda fuente esté vacía; al escribirla después debe recalcularse el target.
-- Estado: implementado (`sheet_set_input()` evita crear fuentes inexistentes y usa `sheet_get_cell()` al registrar dependencias).
+- Riesgo: `set_sources()` puede crear una `Cell` para cada referencia mediante `sheet_get_or_create_cell()`, aunque la referencia apunte a una celda vacía.
+- Riesgo UX: una celda vacía puede convertirse después en el origen de una suma o fórmula; si no queda registrada como fuente, el target no se recalcula.
+- Mejora segura: mantener la celda fuente aunque esté vacía mientras tenga targets que dependan de ella. Esto conserva el grafo y permite recalcular al escribir un valor.
+- Alternativa futura: no crear celdas fantasma, pero almacenar en cada fórmula una lista de referencias pendientes y realizar una búsqueda o registro inverso al escribir una celda.
+- Estado: revertida (`set_sources()` vuelve a usar `sheet_get_or_create_cell()`); no debe marcarse como ahorro hasta existir una alternativa que preserve dependencias vacías.
 
 ## 2. Liberar celdas completamente vacías
 
 - Riesgo: borrar contenido y estilos puede dejar una `Cell` vacía en el hash.
 - Mejora: eliminar una celda cuando no tenga `formula`, valor calculado, bg/fg, `sources` ni `targets`.
-- Riesgo a preservar: una celda puede estar vacía y ser fuente de fórmulas; no debe borrarse mientras participe en `targets`.
-- Estado: implementado (`sheet_remove_empty_cell()` elimina celdas vacías sin fuentes, targets, estilos ni valor).
+- Garantía UX: una celda referenciada por otra fórmula debe conservar su `target_count > 0`, incluso si no tiene valor ni texto propio; borrarla rompería el recálculo cuando se vuelva a escribir.
+- Estado: implementado con esa protección (`sheet_remove_empty_cell()` elimina solo celdas sin fórmulas, valor, estilos, sources ni targets).
 
 ## 3. Compactar undo/redo
 
@@ -72,9 +73,19 @@ Este documento registra mejoras posibles sin afirmar que todas sean prioridad in
 
 ## Orden recomendado
 
-1. Undo compacto.
-2. Evitar celdas fantasma por referencias.
-3. Liberar celdas vacías con seguridad.
+1. Conservar el recálculo de referencias vacías como primera garantía funcional.
+2. Undo compacto.
+3. Liberar celdas vacías con seguridad, comprobando `targets` antes de borrar.
 4. Portapapeles dinámico.
-5. Grafo compacto.
+5. Grafo compacto con soporte explícito para dependencias vacías.
 6. Pool de undo/strings.
+
+## Regla general
+
+Cualquier optimización de memoria debe demostrarse con al menos estos casos de UX:
+
+- una fórmula referencia una celda vacía y después esa celda recibe un número;
+- una fórmula referencia una celda vacía y después esa celda recibe texto;
+- se borra una celda que sigue siendo fuente de otra fórmula;
+- una fórmula se mueve/copia y sus dependencias se reconstruyen;
+- se hace undo/redo sobre una celda referenciada.

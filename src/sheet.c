@@ -297,9 +297,9 @@ set_sources(Sheet *sheet, Cell *cell, RefList *refs)
 		cell->source_cap = refs->count;
 	}
 	for (int index = 0; index < refs->count; index++) {
-		Cell *source_cell = sheet_get_cell(sheet,
-		                                  refs->refs[index].row,
-		                                  refs->refs[index].col);
+		Cell *source_cell = sheet_get_or_create_cell(sheet,
+		                                             refs->refs[index].row,
+		                                             refs->refs[index].col);
 
 		if (!source_cell)
 			continue;
