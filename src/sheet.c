@@ -65,6 +65,8 @@ cell_free(Cell *cell)
 	free(cell);
 }
 
+static void sheet_remove_empty_cell(Sheet *sheet, Cell *cell);
+
 void
 sheet_init(Sheet *sheet)
 {
@@ -73,6 +75,28 @@ sheet_init(Sheet *sheet)
 	sheet->count = 0;
 	sheet->max_row = 0;
 	sheet->max_col = 0;
+	for (int col = 0; col <= MAX_COL; col++)
+		sheet->col_widths[col] = (unsigned char)DEFAULT_COL_WIDTH;
+}
+
+int
+sheet_get_col_width(const Sheet *sheet, int col)
+{
+	if (!sheet || col < 0 || col > MAX_COL)
+		return DEFAULT_COL_WIDTH;
+	return (int)sheet->col_widths[col];
+}
+
+void
+sheet_set_col_width(Sheet *sheet, int col, int width)
+{
+	if (!sheet || col < 0 || col > MAX_COL)
+		return;
+	if (width < MIN_COL_WIDTH)
+		width = MIN_COL_WIDTH;
+	if (width > MAX_COL_WIDTH)
+		width = MAX_COL_WIDTH;
+	sheet->col_widths[col] = (unsigned char)width;
 }
 
 void
@@ -135,6 +159,62 @@ sheet_get_or_create_cell(Sheet *sheet, int row, int col)
 	return cell;
 }
 
+void
+sheet_set_cell_bg(Sheet *sheet, int row, int col, unsigned char red,
+                  unsigned char green, unsigned char blue)
+{
+	Cell *cell = sheet_get_or_create_cell(sheet, row, col);
+
+	if (!cell)
+		return;
+	cell->has_bg = 1;
+	cell->bg_red = red;
+	cell->bg_green = green;
+	cell->bg_blue = blue;
+}
+
+void
+sheet_clear_cell_bg(Sheet *sheet, int row, int col)
+{
+	Cell *cell = sheet_get_cell(sheet, row, col);
+
+	if (!cell)
+		return;
+	cell->has_bg = 0;
+	cell->bg_red = 0;
+	cell->bg_green = 0;
+	cell->bg_blue = 0;
+	sheet_remove_empty_cell(sheet, cell);
+}
+
+void
+sheet_set_cell_fg(Sheet *sheet, int row, int col, unsigned char red,
+                  unsigned char green, unsigned char blue)
+{
+	Cell *cell = sheet_get_or_create_cell(sheet, row, col);
+
+	if (!cell)
+		return;
+	cell->has_fg = 1;
+	cell->fg_red = red;
+	cell->fg_green = green;
+	cell->fg_blue = blue;
+}
+
+void
+sheet_clear_cell_fg(Sheet *sheet, int row, int col)
+{
+	Cell *cell = sheet_get_cell(sheet, row, col);
+
+	if (!cell)
+		return;
+	cell->has_fg = 0;
+	cell->fg_red = 0;
+	cell->fg_green = 0;
+	cell->fg_blue = 0;
+	sheet_remove_empty_cell(sheet, cell);
+}
+
 static void
 remove_target(Cell *source_cell, Cell *target_cell)
 {
@@ -175,6 +255,36 @@ clear_sources(Cell *cell)
 	cell->source_count = 0;
 }
 
+static int
+cell_is_empty(const Cell *cell)
+{
+	return (!cell->formula || cell->formula[0] == '\0') &&
+	       cell->value.type == TYPE_EMPTY &&
+	       !cell->has_bg && !cell->has_fg &&
+	       cell->source_count == 0 && cell->target_count == 0;
+}
+
+static void
+sheet_remove_empty_cell(Sheet *sheet, Cell *cell)
+{
+	unsigned int bucket;
+	Cell **link;
+
+	if (!sheet || !cell || !cell_is_empty(cell))
+		return;
+	bucket = hash_rc(cell->row, cell->col) % (unsigned int)sheet->nbuckets;
+	link = &sheet->buckets[bucket];
+	while (*link && *link != cell)
+		link = &(*link)->next;
+	if (!*link)
+		return;
+	*link = cell->next;
+	cell->next = NULL;
+	if (sheet->count > 0)
+		sheet->count--;
+	cell_free(cell);
+}
+
 static void
 set_sources(Sheet *sheet, Cell *cell, RefList *refs)
 {
@@ -187,9 +297,9 @@ set_sources(Sheet *sheet, Cell *cell, RefList *refs)
 		cell->source_cap = refs->count;
 	}
 	for (int index = 0; index < refs->count; index++) {
-		Cell *source_cell = sheet_get_or_create_cell(sheet,
-		                                        refs->refs[index].row,
-		                                        refs->refs[index].col);
+		Cell *source_cell = sheet_get_cell(sheet,
+		                                  refs->refs[index].row,
+		                                  refs->refs[index].col);
 
 		if (!source_cell)
 			continue;
@@ -302,8 +412,9 @@ sheet_set_input(Sheet *sheet, int row, int col, const char *input)
 	mark_dirty(cell);
 	eval_cell(sheet, cell);
 	eval_dirty_targets(sheet, cell);
+	sheet_remove_empty_cell(sheet, cell);
 	sheet_ensure_size(sheet, row, col);
-	return cell;
+	return sheet_get_cell(sheet, row, col);
 }
 
 void
@@ -325,6 +436,56 @@ col_to_name(int col, char *out, size_t outsz)
 	out[written] = '\0';
 }
 
+static void
+format_number_display(double number, char *buffer, size_t buffer_size)
+{
+	char raw_number[64];
+	const char *digits_cursor;
+	size_t integer_digit_count = 0;
+	size_t output_index = 0;
+	int is_negative = 0;
+	long long integer_value = (long long)number;
+
+	if (buffer_size == 0)
+		return;
+
+	if ((double)integer_value == number &&
+	    number < NUM_INT_LIMIT && number > -NUM_INT_LIMIT)
+		snprintf(raw_number, sizeof(raw_number), "%lld", integer_value);
+	else
+		snprintf(raw_number, sizeof(raw_number), "%.10g", number);
+
+	digits_cursor = raw_number;
+	if (*digits_cursor == '-') {
+		is_negative = 1;
+		digits_cursor++;
+	}
+
+	while (digits_cursor[integer_digit_count] >= '0' &&
+	       digits_cursor[integer_digit_count] <= '9')
+		integer_digit_count++;
+
+	if (is_negative && output_index + 1 < buffer_size)
+		buffer[output_index++] = '-';
+
+	for (size_t digit_index = 0; digit_index < integer_digit_count; digit_index++) {
+		if (digit_index > 0 &&
+		    ((integer_digit_count - digit_index) % 3) == 0) {
+			if (output_index + 1 < buffer_size)
+				buffer[output_index++] = ',';
+		}
+		if (output_index + 1 < buffer_size)
+			buffer[output_index++] = digits_cursor[digit_index];
+	}
+
+	for (const char *suffix = digits_cursor + integer_digit_count;
+	     *suffix != '\0'; suffix++) {
+		if (output_index + 1 < buffer_size)
+			buffer[output_index++] = *suffix;
+	}
+	buffer[output_index] = '\0';
+}
+
 const char *
 sheet_cell_display(const Cell *cell, char *buffer, size_t bufsize)
 {
@@ -338,17 +499,9 @@ sheet_cell_display(const Cell *cell, char *buffer, size_t bufsize)
 		if (bufsize)
 			buffer[0] = '\0';
 		return buffer;
-	case TYPE_NUM: {
-		double number = cell->value.num;
-		long long integer = (long long)number;
-
-		if ((double)integer == number &&
-		    number < NUM_INT_LIMIT && number > -NUM_INT_LIMIT)
-			snprintf(buffer, bufsize, "%lld", integer);
-		else
-			snprintf(buffer, bufsize, "%.10g", number);
+	case TYPE_NUM:
+		format_number_display(cell->value.num, buffer, bufsize);
 		return buffer;
-	}
 	case TYPE_TEXT:
 		return cell->value.text ? cell->value.text : "";
 	case TYPE_ERR:
