@@ -22,12 +22,16 @@ edit_clear(UI *ui)
 	ui->editbuf[0] = '\0';
 	ui->edit_len = 0;
 	ui->edit_cursor = 0;
+	ui->ref_pick_lock = 0;
 	ui->point_mode = 0;
 	ui->point_anchor = 0;
+	ui->point_range = 0;
 	ui->ref_start = 0;
 	ui->ref_len = 0;
 	ui->point_row = ui->cur_row;
 	ui->point_col = ui->cur_col;
+	ui->point_anchor_row = ui->cur_row;
+	ui->point_anchor_col = ui->cur_col;
 }
 
 void
@@ -79,15 +83,28 @@ int
 edit_can_pick_ref(const char *buffer, int cursor)
 {
 	char previous;
+	int in_string = 0;
 
 	if (!buffer || buffer[0] != '=' || cursor <= 0)
+		return 0;
+	/* Dentro de un literal "..." no se seleccionan referencias. */
+	for (int index = 1; index < cursor; index++) {
+		if (buffer[index] == '\\' && in_string) {
+			index++;
+			continue;
+		}
+		if (buffer[index] == '"')
+			in_string = !in_string;
+	}
+	if (in_string)
 		return 0;
 	if (cursor == 1)
 		return 1;
 
 	previous = buffer[cursor - 1];
 	return previous == '=' || previous == '+' || previous == '-' ||
-	       previous == '*' || previous == '/' || previous == '(';
+	       previous == '*' || previous == '/' || previous == '(' ||
+	       previous == ',' || previous == ':';
 }
 
 void
@@ -95,8 +112,11 @@ edit_start_ref_pick(UI *ui)
 {
 	ui->point_mode = 1;
 	ui->point_anchor = 0;
+	ui->point_range = 0;
 	ui->point_row = ui->cur_row;
 	ui->point_col = ui->cur_col;
+	ui->point_anchor_row = ui->cur_row;
+	ui->point_anchor_col = ui->cur_col;
 	ui->ref_start = ui->edit_cursor;
 	ui->ref_len = 0;
 }
@@ -106,44 +126,69 @@ edit_end_ref_pick(UI *ui)
 {
 	ui->point_mode = 0;
 	ui->point_anchor = 0;
+	ui->point_range = 0;
+	ui->point_anchor_row = ui->point_row;
+	ui->point_anchor_col = ui->point_col;
 	ui->ref_start = ui->edit_cursor;
 	ui->ref_len = 0;
 }
 
 void
-edit_move_ref_pick(UI *ui, KeyType key_type)
+edit_move_ref_pick(UI *ui, KeyType key_type, int extend_selection)
 {
 	switch (key_type) {
 	case KEY_UP:
+	case KEY_SHIFT_UP:
 		ui->point_row = MAX(ui->point_row - 1, 0);
 		break;
 	case KEY_DOWN:
+	case KEY_SHIFT_DOWN:
 		ui->point_row = MIN(ui->point_row + 1, MAX_ROW);
 		break;
 	case KEY_LEFT:
+	case KEY_SHIFT_LEFT:
 		ui->point_col = MAX(ui->point_col - 1, 0);
 		break;
 	case KEY_RIGHT:
+	case KEY_SHIFT_RIGHT:
 		ui->point_col = MIN(ui->point_col + 1, MAX_COL);
 		break;
 	default:
-		break;
+		return;
+	}
+	if (extend_selection) {
+		ui->point_anchor = 1;
+		ui->point_range = 1;
+	} else {
+		ui->point_anchor_row = ui->point_row;
+		ui->point_anchor_col = ui->point_col;
+		ui->point_anchor = 0;
+		ui->point_range = 0;
 	}
 }
 
 void
 edit_update_ref_pick(UI *ui)
 {
-	char reference[CELLREF_BUF_SIZE];
+	char start_reference[CELLREF_BUF_SIZE];
+	char end_reference[CELLREF_BUF_SIZE];
+	char reference[CELLREF_BUF_SIZE * 2 + 2];
 	int reference_length;
 	int start;
 	int old_length;
 	int new_length;
 
-	make_cell_ref(ui->point_row, ui->point_col, reference, sizeof(reference));
+	make_cell_ref(ui->point_anchor_row, ui->point_anchor_col,
+	             start_reference, sizeof(start_reference));
+	make_cell_ref(ui->point_row, ui->point_col, end_reference, sizeof(end_reference));
+	if ((ui->point_anchor || ui->point_range) &&
+	    (ui->point_row != ui->point_anchor_row || ui->point_col != ui->point_anchor_col))
+		snprintf(reference, sizeof(reference), "%s:%s", start_reference, end_reference);
+	else
+		snprintf(reference, sizeof(reference), "%s", end_reference);
 	reference_length = (int)strlen(reference);
 
-	if (ui->point_anchor) {
+	if (ui->point_anchor || ui->ref_len > 0) {
 		start = MIN(MAX(ui->ref_start, 0), ui->edit_len);
 		old_length = MIN(MAX(ui->ref_len, 0), ui->edit_len - start);
 	} else {
@@ -164,13 +209,12 @@ edit_update_ref_pick(UI *ui)
 	ui->ref_start = start;
 	ui->ref_len = reference_length;
 	ui->edit_cursor = start + reference_length;
-	ui->point_anchor = 1;
 }
 
 void
 edit_refresh_ref_pick(UI *ui)
 {
-	if (ui->editbuf[0] == '=' &&
+	if (!ui->ref_pick_lock && ui->editbuf[0] == '=' &&
 	    edit_can_pick_ref(ui->editbuf, ui->edit_cursor))
 		edit_start_ref_pick(ui);
 	else

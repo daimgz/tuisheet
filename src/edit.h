@@ -11,7 +11,7 @@ void edit_delete_back(UI *ui);
 int  edit_can_pick_ref(const char *buffer, int cursor);
 void edit_start_ref_pick(UI *ui);
 void edit_end_ref_pick(UI *ui);
-void edit_move_ref_pick(UI *ui, KeyType key_type);
+void edit_move_ref_pick(UI *ui, KeyType key_type, int extend_selection);
 void edit_update_ref_pick(UI *ui);
 void edit_refresh_ref_pick(UI *ui);
 

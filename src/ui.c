@@ -1,16 +1,32 @@
 #include "ui.h"
 #include "config.h"
 #include "edit.h"
+#include "file.h"
+#include "formula.h"
 #include "render.h"
 #include "util.h"
 
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static int
 is_arrow(KeyType key_type)
 {
 	return key_type == KEY_UP || key_type == KEY_DOWN ||
 	       key_type == KEY_LEFT || key_type == KEY_RIGHT;
+}
+
+static void
+begin_selection(UI *ui)
+{
+	if (ui->mode == MODE_VISUAL)
+		return;
+	ui->anchor_row = ui->cur_row;
+	ui->anchor_col = ui->cur_col;
+	ui->mode = MODE_VISUAL;
 }
 
 static int
@@ -20,46 +36,56 @@ grid_data_rows(UI *ui)
 }
 
 static int
-grid_data_cols(UI *ui)
+columns_fit(UI *ui, int start_col)
 {
-	return MAX(1, (ui->cols - ROWNUM_WIDTH) / COL_WIDTH);
+	int available = ui->cols - ROWNUM_WIDTH;
+	int count = 0;
+	int col = start_col;
+
+	while (col <= MAX_COL && available >= sheet_get_col_width(ui->sheet, col)) {
+		available -= sheet_get_col_width(ui->sheet, col);
+		count++;
+		col++;
+	}
+	if (count == 0)
+		count = 1;
+	return count;
 }
 
 void
 ui_clamp_view(UI *ui)
 {
 	int visible_rows = grid_data_rows(ui);
-	int visible_cols = grid_data_cols(ui);
+	int visible_cols;
 
 	ui->cur_row = MIN(MAX(ui->cur_row, 0), MAX_ROW);
 	ui->cur_col = MIN(MAX(ui->cur_col, 0), MAX_COL);
+	ui->view_row = MIN(MAX(ui->view_row, 0), MAX_ROW);
+	ui->view_col = MIN(MAX(ui->view_col, 0), MAX_COL);
 
 	if (ui->cur_row < ui->view_row)
 		ui->view_row = ui->cur_row;
 	if (ui->cur_col < ui->view_col)
 		ui->view_col = ui->cur_col;
+
+	visible_cols = columns_fit(ui, ui->view_col);
+	while (ui->cur_col >= ui->view_col + visible_cols && ui->view_col < ui->cur_col) {
+		ui->view_col++;
+		visible_cols = columns_fit(ui, ui->view_col);
+	}
+
 	if (ui->cur_row >= ui->view_row + visible_rows)
 		ui->view_row = ui->cur_row - visible_rows + 1;
-	if (ui->cur_col >= ui->view_col + visible_cols)
-		ui->view_col = ui->cur_col - visible_cols + 1;
 
-	ui->view_row = MAX(ui->view_row, 0);
-	ui->view_col = MAX(ui->view_col, 0);
+	ui->view_row = MIN(MAX(ui->view_row, 0), MAX_ROW);
+	ui->view_col = MIN(MAX(ui->view_col, 0), MAX_COL);
 }
 
 static void
 enter_normal(UI *ui)
 {
 	ui->mode = MODE_NORMAL;
-	ui->phase = INSERT_READY;
-	edit_clear(ui);
-}
-
-static void
-enter_insert(UI *ui)
-{
-	ui->mode = MODE_INSERT;
-	ui->phase = INSERT_READY;
+	ui->pending_command = 0;
 	edit_clear(ui);
 }
 
@@ -69,31 +95,1051 @@ enter_visual(UI *ui)
 	ui->mode = MODE_VISUAL;
 	ui->anchor_row = ui->cur_row;
 	ui->anchor_col = ui->cur_col;
+	ui->pending_command = 0;
 	edit_clear(ui);
 }
 
 static void
-begin_edit(UI *ui, const char *initial)
+set_status(UI *ui, const char *message)
+{
+	snprintf(ui->status, sizeof(ui->status), "%s", message ? message : "");
+}
+
+static void
+clear_status(UI *ui)
+{
+	ui->status[0] = '\0';
+}
+
+static void
+save_sheet(UI *ui)
+{
+	if (!ui->file_path || ui->file_path[0] == '\0') {
+		set_status(ui, "error: no file name");
+		return;
+	}
+	if (sheet_save(ui->sheet, ui->file_path) == 0)
+		set_status(ui, "saved");
+	else
+		set_status(ui, strerror(errno));
+}
+
+static void
+undo_group_free(UndoGroup *group)
+{
+	if (!group)
+		return;
+	for (int index = 0; index < group->count; index++) {
+		if (group->actions[index].kind == UNDO_SET_INPUT) {
+			free(group->actions[index].data.input.before_text);
+			free(group->actions[index].data.input.after_text);
+		}
+	}
+	free(group->actions);
+	group->actions = NULL;
+	group->count = 0;
+	group->cap = 0;
+}
+
+static void
+undo_stack_clear(UndoGroup *stack, int *count)
+{
+	for (int index = 0; index < *count; index++)
+		undo_group_free(&stack[index]);
+	*count = 0;
+}
+
+static void
+undo_group_push_action(UndoGroup *group, const UndoAction *action)
+{
+	if (group->count == group->cap) {
+		int new_cap = group->cap ? group->cap * 2 : 8;
+		UndoAction *new_actions = erealloc(group->actions,
+		                                    (size_t)new_cap * sizeof(UndoAction));
+		group->actions = new_actions;
+		group->cap = new_cap;
+	}
+	group->actions[group->count++] = *action;
+}
+
+static void
+undo_begin(UI *ui)
+{
+	if (ui->undo_grouping)
+		return;
+	ui->undo_grouping = 1;
+	ui->undo_current.actions = NULL;
+	ui->undo_current.count = 0;
+	ui->undo_current.cap = 0;
+	ui->undo_current.cursor_row_before = ui->cur_row;
+	ui->undo_current.cursor_col_before = ui->cur_col;
+	ui->undo_current.cursor_row_after = ui->cur_row;
+	ui->undo_current.cursor_col_after = ui->cur_col;
+}
+
+static void
+undo_commit(UI *ui)
+{
+	if (!ui->undo_grouping)
+		return;
+	ui->undo_grouping = 0;
+	ui->undo_current.cursor_row_after = ui->cur_row;
+	ui->undo_current.cursor_col_after = ui->cur_col;
+	if (ui->undo_current.count == 0) {
+		undo_group_free(&ui->undo_current);
+		return;
+	}
+	if (ui->undo_count == UNDO_STACK_SIZE) {
+		undo_group_free(&ui->undo_stack[0]);
+		memmove(&ui->undo_stack[0], &ui->undo_stack[1],
+		        (size_t)(UNDO_STACK_SIZE - 1) * sizeof(UndoGroup));
+		ui->undo_count--;
+	}
+	ui->undo_stack[ui->undo_count++] = ui->undo_current;
+	ui->undo_current.actions = NULL;
+	ui->undo_current.count = 0;
+	ui->undo_current.cap = 0;
+	undo_stack_clear(ui->redo_stack, &ui->redo_count);
+}
+
+static char *
+copy_text_or_null(const char *text)
+{
+	if (!text)
+		return NULL;
+	return estrdup(text);
+}
+
+static void
+record_set_input(UI *ui, int row, int col, const char *before, const char *after)
+{
+	UndoAction action;
+
+	if ((before == NULL && after == NULL) ||
+	    (before && after && strcmp(before, after) == 0))
+		return;
+	if (!ui->undo_grouping)
+		return;
+	memset(&action, 0, sizeof(action));
+	action.kind = UNDO_SET_INPUT;
+	action.row = row;
+	action.col = col;
+	action.data.input.before_text = copy_text_or_null(before);
+	action.data.input.after_text = copy_text_or_null(after);
+	undo_group_push_action(&ui->undo_current, &action);
+}
+
+static void
+record_set_bg(UI *ui, int row, int col, const Cell *before_cell,
+              unsigned char has_bg, unsigned char red, unsigned char green,
+              unsigned char blue)
+{
+	UndoAction action;
+	unsigned char before_has = before_cell ? before_cell->has_bg : 0;
+	unsigned char before_red = (before_cell && before_cell->has_bg) ? before_cell->bg_red : 0;
+	unsigned char before_green = (before_cell && before_cell->has_bg) ? before_cell->bg_green : 0;
+	unsigned char before_blue = (before_cell && before_cell->has_bg) ? before_cell->bg_blue : 0;
+
+	if (before_has == has_bg && (!has_bg || (before_red == red && before_green == green && before_blue == blue)))
+		return;
+	if (!ui->undo_grouping)
+		return;
+	memset(&action, 0, sizeof(action));
+	action.kind = UNDO_SET_BG;
+	action.row = row;
+	action.col = col;
+	action.data.color.before_has = before_has;
+	action.data.color.before_red = before_red;
+	action.data.color.before_green = before_green;
+	action.data.color.before_blue = before_blue;
+	action.data.color.after_has = has_bg;
+	action.data.color.after_red = red;
+	action.data.color.after_green = green;
+	action.data.color.after_blue = blue;
+	undo_group_push_action(&ui->undo_current, &action);
+}
+
+static void
+record_set_fg(UI *ui, int row, int col, const Cell *before_cell,
+              unsigned char has_fg, unsigned char red, unsigned char green,
+              unsigned char blue)
+{
+	UndoAction action;
+	unsigned char before_has = before_cell ? before_cell->has_fg : 0;
+	unsigned char before_red = (before_cell && before_cell->has_fg) ? before_cell->fg_red : 0;
+	unsigned char before_green = (before_cell && before_cell->has_fg) ? before_cell->fg_green : 0;
+	unsigned char before_blue = (before_cell && before_cell->has_fg) ? before_cell->fg_blue : 0;
+
+	if (before_has == has_fg && (!has_fg || (before_red == red && before_green == green && before_blue == blue)))
+		return;
+	if (!ui->undo_grouping)
+		return;
+	memset(&action, 0, sizeof(action));
+	action.kind = UNDO_SET_FG;
+	action.row = row;
+	action.col = col;
+	action.data.color.before_has = before_has;
+	action.data.color.before_red = before_red;
+	action.data.color.before_green = before_green;
+	action.data.color.before_blue = before_blue;
+	action.data.color.after_has = has_fg;
+	action.data.color.after_red = red;
+	action.data.color.after_green = green;
+	action.data.color.after_blue = blue;
+	undo_group_push_action(&ui->undo_current, &action);
+}
+
+static void
+record_set_col_width(UI *ui, int col, int before_width, int after_width)
+{
+	UndoAction action;
+
+	if (before_width == after_width)
+		return;
+	if (!ui->undo_grouping)
+		return;
+	memset(&action, 0, sizeof(action));
+	action.kind = UNDO_SET_COL_WIDTH;
+	action.col = col;
+	action.data.width.before_width = before_width;
+	action.data.width.after_width = after_width;
+	undo_group_push_action(&ui->undo_current, &action);
+}
+
+static void
+apply_action(UI *ui, const UndoAction *action, int forward)
+{
+	switch (action->kind) {
+	case UNDO_SET_INPUT:
+		sheet_set_input(ui->sheet, action->row, action->col,
+		                forward ? action->data.input.after_text : action->data.input.before_text);
+		break;
+	case UNDO_SET_BG:
+		if ((forward ? action->data.color.after_has : action->data.color.before_has)) {
+			sheet_set_cell_bg(ui->sheet, action->row, action->col,
+			                  forward ? action->data.color.after_red : action->data.color.before_red,
+			                  forward ? action->data.color.after_green : action->data.color.before_green,
+			                  forward ? action->data.color.after_blue : action->data.color.before_blue);
+		} else {
+			sheet_clear_cell_bg(ui->sheet, action->row, action->col);
+		}
+		break;
+	case UNDO_SET_FG:
+		if ((forward ? action->data.color.after_has : action->data.color.before_has)) {
+			sheet_set_cell_fg(ui->sheet, action->row, action->col,
+			                  forward ? action->data.color.after_red : action->data.color.before_red,
+			                  forward ? action->data.color.after_green : action->data.color.before_green,
+			                  forward ? action->data.color.after_blue : action->data.color.before_blue);
+		} else {
+			sheet_clear_cell_fg(ui->sheet, action->row, action->col);
+		}
+		break;
+	case UNDO_SET_COL_WIDTH:
+		sheet_set_col_width(ui->sheet, action->col,
+		                    forward ? action->data.width.after_width : action->data.width.before_width);
+		break;
+	}
+}
+
+static void
+apply_group(UI *ui, const UndoGroup *group, int forward)
+{
+	if (forward) {
+		for (int index = 0; index < group->count; index++)
+			apply_action(ui, &group->actions[index], 1);
+	} else {
+		for (int index = group->count - 1; index >= 0; index--)
+			apply_action(ui, &group->actions[index], 0);
+	}
+}
+
+static void
+push_group(UndoGroup *stack, int *count, UndoGroup *group)
+{
+	if (*count == UNDO_STACK_SIZE) {
+		undo_group_free(&stack[0]);
+		memmove(&stack[0], &stack[1],
+		        (size_t)(UNDO_STACK_SIZE - 1) * sizeof(UndoGroup));
+		(*count)--;
+	}
+	stack[*count] = *group;
+	(*count)++;
+	group->actions = NULL;
+	group->count = 0;
+	group->cap = 0;
+}
+
+static void
+do_undo(UI *ui)
+{
+	UndoGroup group;
+
+	if (ui->undo_count == 0) {
+		set_status(ui, "already at oldest change");
+		return;
+	}
+	group = ui->undo_stack[--ui->undo_count];
+	apply_group(ui, &group, 0);
+	ui->cur_row = group.cursor_row_before;
+	ui->cur_col = group.cursor_col_before;
+	push_group(ui->redo_stack, &ui->redo_count, &group);
+}
+
+static void
+do_redo(UI *ui)
+{
+	UndoGroup group;
+
+	if (ui->redo_count == 0) {
+		set_status(ui, "already at newest change");
+		return;
+	}
+	group = ui->redo_stack[--ui->redo_count];
+	apply_group(ui, &group, 1);
+	ui->cur_row = group.cursor_row_after;
+	ui->cur_col = group.cursor_col_after;
+	push_group(ui->undo_stack, &ui->undo_count, &group);
+}
+
+static void
+clipboard_free(Clipboard *clipboard)
+{
+	for (int row = 0; row < clipboard->rows; row++) {
+		for (int col = 0; col < clipboard->cols; col++)
+			free(clipboard->cells[row][col].formula);
+	}
+	clipboard->rows = 0;
+	clipboard->cols = 0;
+	clipboard->valid = 0;
+	clipboard->cut = 0;
+}
+
+static void
+clipboard_capture_cell(ClipboardCell *dest, const Cell *src)
+{
+	memset(dest, 0, sizeof(*dest));
+	if (!src)
+		return;
+	if (src->formula)
+		dest->formula = estrdup(src->formula);
+	dest->has_bg = src->has_bg;
+	dest->bg_red = src->bg_red;
+	dest->bg_green = src->bg_green;
+	dest->bg_blue = src->bg_blue;
+	dest->has_fg = src->has_fg;
+	dest->fg_red = src->fg_red;
+	dest->fg_green = src->fg_green;
+	dest->fg_blue = src->fg_blue;
+}
+
+static int
+copy_selection(UI *ui, int cut_mode)
+{
+	int row_start = MIN(ui->anchor_row, ui->cur_row);
+	int row_end = MAX(ui->anchor_row, ui->cur_row);
+	int col_start = MIN(ui->anchor_col, ui->cur_col);
+	int col_end = MAX(ui->anchor_col, ui->cur_col);
+	int rows = row_end - row_start + 1;
+	int cols = col_end - col_start + 1;
+
+	if (ui->mode != MODE_VISUAL) {
+		row_start = ui->cur_row;
+		row_end = ui->cur_row;
+		col_start = ui->cur_col;
+		col_end = ui->cur_col;
+		rows = 1;
+		cols = 1;
+	}
+	if (rows > CLIPBOARD_MAX_ROWS || cols > CLIPBOARD_MAX_COLS) {
+		set_status(ui, "error: selection too large to copy");
+		return -1;
+	}
+
+	clipboard_free(&ui->clipboard);
+	ui->clipboard.rows = rows;
+	ui->clipboard.cols = cols;
+	ui->clipboard.valid = 1;
+	ui->clipboard.cut = cut_mode ? 1 : 0;
+	ui->clipboard.src_row = row_start;
+	ui->clipboard.src_col = col_start;
+	for (int row = 0; row < rows; row++) {
+		for (int col = 0; col < cols; col++) {
+			Cell *cell = sheet_get_cell(ui->sheet, row_start + row, col_start + col);
+			clipboard_capture_cell(&ui->clipboard.cells[row][col], cell);
+		}
+	}
+	return 0;
+}
+
+static void
+apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
+                     int row_delta, int col_delta, int shift_refs)
+{
+	Cell *before = sheet_get_cell(ui->sheet, row, col);
+	const char *before_text = (before && before->formula) ? before->formula : NULL;
+	char adjusted[EDITBUF_SIZE];
+	const char *after_text = src->formula;
+
+	if (shift_refs && src->formula && src->formula[0] == '=') {
+		formula_shift_refs(src->formula, adjusted, sizeof(adjusted), row_delta, col_delta);
+		after_text = adjusted;
+	}
+
+	record_set_input(ui, row, col, before_text, after_text);
+	sheet_set_input(ui->sheet, row, col, after_text ? after_text : "");
+
+	before = sheet_get_cell(ui->sheet, row, col);
+	record_set_bg(ui, row, col, before, src->has_bg, src->bg_red, src->bg_green, src->bg_blue);
+	if (src->has_bg)
+		sheet_set_cell_bg(ui->sheet, row, col, src->bg_red, src->bg_green, src->bg_blue);
+	else
+		sheet_clear_cell_bg(ui->sheet, row, col);
+
+	before = sheet_get_cell(ui->sheet, row, col);
+	record_set_fg(ui, row, col, before, src->has_fg, src->fg_red, src->fg_green, src->fg_blue);
+	if (src->has_fg)
+		sheet_set_cell_fg(ui->sheet, row, col, src->fg_red, src->fg_green, src->fg_blue);
+	else
+		sheet_clear_cell_fg(ui->sheet, row, col);
+}
+
+static void
+clear_cell_recorded(UI *ui, int row, int col)
+{
+	Cell *cell = sheet_get_cell(ui->sheet, row, col);
+	const char *before = (cell && cell->formula) ? cell->formula : NULL;
+
+	record_set_input(ui, row, col, before, NULL);
+	sheet_set_input(ui->sheet, row, col, "");
+	cell = sheet_get_cell(ui->sheet, row, col);
+	record_set_bg(ui, row, col, cell, 0, 0, 0, 0);
+	sheet_clear_cell_bg(ui->sheet, row, col);
+	cell = sheet_get_cell(ui->sheet, row, col);
+	record_set_fg(ui, row, col, cell, 0, 0, 0, 0);
+	sheet_clear_cell_fg(ui->sheet, row, col);
+}
+
+static void
+remap_sheet_refs_for_move(UI *ui,
+                          int src_row0, int src_col0, int src_row1, int src_col1,
+                          int dst_row0, int dst_col0)
+{
+	for (int bucket = 0; bucket < ui->sheet->nbuckets; bucket++) {
+		for (Cell *cell = ui->sheet->buckets[bucket]; cell; cell = cell->next) {
+			char remapped[EDITBUF_SIZE];
+			const char *before;
+
+			if (!cell->formula || cell->formula[0] != '=')
+				continue;
+			/* skip cells inside source range (they will be cleared/moved) */
+			if (cell->row >= src_row0 && cell->row <= src_row1 &&
+			    cell->col >= src_col0 && cell->col <= src_col1)
+				continue;
+			formula_remap_refs(cell->formula, remapped, sizeof(remapped),
+			                   src_row0, src_col0, src_row1, src_col1,
+			                   dst_row0, dst_col0);
+			if (strcmp(remapped, cell->formula) == 0)
+				continue;
+			before = cell->formula;
+			record_set_input(ui, cell->row, cell->col, before, remapped);
+			sheet_set_input(ui->sheet, cell->row, cell->col, remapped);
+		}
+	}
+}
+
+static void
+paste_clipboard(UI *ui)
+{
+	int dest_row = ui->cur_row;
+	int dest_col = ui->cur_col;
+	int row_delta;
+	int col_delta;
+
+	if (!ui->clipboard.valid) {
+		set_status(ui, "clipboard empty");
+		return;
+	}
+	if (dest_row + ui->clipboard.rows - 1 > MAX_ROW ||
+	    dest_col + ui->clipboard.cols - 1 > MAX_COL) {
+		set_status(ui, "error: paste out of range");
+		return;
+	}
+
+	row_delta = dest_row - ui->clipboard.src_row;
+	col_delta = dest_col - ui->clipboard.src_col;
+
+	undo_begin(ui);
+	if (ui->clipboard.cut) {
+		int src_row0 = ui->clipboard.src_row;
+		int src_col0 = ui->clipboard.src_col;
+		int src_row1 = src_row0 + ui->clipboard.rows - 1;
+		int src_col1 = src_col0 + ui->clipboard.cols - 1;
+
+		/* Remap external formulas that reference the moved range. */
+		remap_sheet_refs_for_move(ui, src_row0, src_col0, src_row1, src_col1,
+		                          dest_row, dest_col);
+
+		/* Clear source cells (move). */
+		for (int row = 0; row < ui->clipboard.rows; row++) {
+			for (int col = 0; col < ui->clipboard.cols; col++)
+				clear_cell_recorded(ui, src_row0 + row, src_col0 + col);
+		}
+
+		/* Paste moved cells; remap refs inside them that pointed into source range. */
+		for (int row = 0; row < ui->clipboard.rows; row++) {
+			for (int col = 0; col < ui->clipboard.cols; col++) {
+				ClipboardCell temp = ui->clipboard.cells[row][col];
+				char remapped[EDITBUF_SIZE];
+
+				if (temp.formula && temp.formula[0] == '=') {
+					formula_remap_refs(temp.formula, remapped, sizeof(remapped),
+					                   src_row0, src_col0, src_row1, src_col1,
+					                   dest_row, dest_col);
+					temp.formula = remapped;
+				}
+				apply_clipboard_cell(ui, dest_row + row, dest_col + col,
+				                     &temp, 0, 0, 0);
+			}
+		}
+		ui->clipboard.cut = 0;
+	} else {
+		/* Copy: shift relative refs by destination offset. */
+		for (int row = 0; row < ui->clipboard.rows; row++) {
+			for (int col = 0; col < ui->clipboard.cols; col++) {
+				apply_clipboard_cell(ui, dest_row + row, dest_col + col,
+				                     &ui->clipboard.cells[row][col],
+				                     row_delta, col_delta, 1);
+			}
+		}
+	}
+	undo_commit(ui);
+}
+
+static void
+begin_edit(UI *ui, const char *initial, int auto_ref_pick)
 {
 	ui->mode = MODE_INSERT;
-	ui->phase = INSERT_EDIT;
 	edit_set(ui, initial);
+	/* '=' enters REF picking immediately; 'i'/'e' start in manual EDIT mode. */
+	ui->ref_pick_lock = !auto_ref_pick;
 	edit_refresh_ref_pick(ui);
 }
 
 static void
 commit_edit(UI *ui)
 {
+	Cell *cell = sheet_get_cell(ui->sheet, ui->cur_row, ui->cur_col);
+	const char *before = (cell && cell->formula) ? cell->formula : NULL;
+	const char *after = ui->editbuf[0] != '\0' ? ui->editbuf : NULL;
+
+	undo_begin(ui);
+	record_set_input(ui, ui->cur_row, ui->cur_col, before, after);
 	sheet_set_input(ui->sheet, ui->cur_row, ui->cur_col, ui->editbuf);
-	ui->phase = INSERT_READY;
-	edit_clear(ui);
+	undo_commit(ui);
+	enter_normal(ui);
 }
 
 static void
 cancel_edit(UI *ui)
 {
-	ui->phase = INSERT_READY;
-	edit_clear(ui);
+	enter_normal(ui);
+}
+
+
+static void
+command_clear(UI *ui)
+{
+	ui->commandbuf[0] = '\0';
+	ui->command_len = 0;
+	ui->command_cursor = 0;
+}
+
+static void
+search_clear(UI *ui)
+{
+	ui->searchbuf[0] = '\0';
+	ui->search_len = 0;
+	ui->search_cursor = 0;
+}
+
+static void
+begin_search(UI *ui)
+{
+	ui->command_return_mode = ui->mode;
+	ui->mode = MODE_SEARCH;
+	ui->pending_command = 0;
+	search_clear(ui);
+}
+
+static void
+search_insert_char(UI *ui, char character)
+{
+	if (ui->search_len + 1 >= (int)sizeof(ui->searchbuf))
+		return;
+	memmove(ui->searchbuf + ui->search_cursor + 1,
+	        ui->searchbuf + ui->search_cursor,
+	        (size_t)(ui->search_len - ui->search_cursor) + 1);
+	ui->searchbuf[ui->search_cursor] = character;
+	ui->search_len++;
+	ui->search_cursor++;
+}
+
+static void
+search_backspace(UI *ui)
+{
+	if (ui->search_cursor <= 0)
+		return;
+	memmove(ui->searchbuf + ui->search_cursor - 1,
+	        ui->searchbuf + ui->search_cursor,
+	        (size_t)(ui->search_len - ui->search_cursor) + 1);
+	ui->search_cursor--;
+	ui->search_len--;
+}
+
+static int
+cell_matches_search(const Cell *cell, const char *needle)
+{
+	char display[128];
+	const char *text;
+
+	if (!needle || needle[0] == '\0' || !cell)
+		return 0;
+	if (cell->formula && strstr(cell->formula, needle))
+		return 1;
+	text = sheet_cell_display(cell, display, sizeof(display));
+	return (text && strstr(text, needle) != NULL);
+}
+
+static int
+find_match(UI *ui, const char *needle, int forward, int *out_row, int *out_col)
+{
+	int total = (MAX_ROW + 1) * (MAX_COL + 1);
+	int start = ui->cur_row * (MAX_COL + 1) + ui->cur_col;
+
+	for (int step = 1; step <= total; step++) {
+		int index = forward ? (start + step) % total : (start - step % total + total) % total;
+		int row = index / (MAX_COL + 1);
+		int col = index % (MAX_COL + 1);
+		Cell *cell = sheet_get_cell(ui->sheet, row, col);
+
+		if (cell_matches_search(cell, needle)) {
+			*out_row = row;
+			*out_col = col;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void
+run_search(UI *ui, int forward)
+{
+	int row;
+	int col;
+	const char *needle = ui->searchbuf[0] != '\0' ? ui->searchbuf : ui->last_search;
+
+	if (!needle || needle[0] == '\0') {
+		set_status(ui, "no previous search");
+		ui->mode = ui->command_return_mode;
+		search_clear(ui);
+		return;
+	}
+	if (ui->searchbuf[0] != '\0')
+		snprintf(ui->last_search, sizeof(ui->last_search), "%s", ui->searchbuf);
+	if (!find_match(ui, needle, forward, &row, &col)) {
+		set_status(ui, "pattern not found");
+		ui->mode = ui->command_return_mode;
+		search_clear(ui);
+		return;
+	}
+	ui->cur_row = row;
+	ui->cur_col = col;
+	ui->mode = ui->command_return_mode;
+	search_clear(ui);
+}
+
+static void
+command_set_text(UI *ui, const char *text)
+{
+	size_t length;
+
+	if (!text)
+		text = "";
+	length = strlen(text);
+	if (length >= sizeof(ui->commandbuf))
+		length = sizeof(ui->commandbuf) - 1;
+	memcpy(ui->commandbuf, text, length);
+	ui->commandbuf[length] = '\0';
+	ui->command_len = (int)length;
+	ui->command_cursor = (int)length;
+}
+
+static const char *
+command_history_path(char *buffer, size_t buffer_size)
+{
+	const char *config_home = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+
+	if (config_home && config_home[0] != '\0') {
+		snprintf(buffer, buffer_size, "%s/tuisheet/history", config_home);
+		return buffer;
+	}
+	if (home && home[0] != '\0') {
+		snprintf(buffer, buffer_size, "%s/.config/tuisheet/history", home);
+		return buffer;
+	}
+	return NULL;
+}
+
+static void
+ensure_parent_dir(const char *path)
+{
+	char dir_path[1024];
+	char *slash;
+
+	snprintf(dir_path, sizeof(dir_path), "%s", path);
+	slash = strrchr(dir_path, '/');
+	if (!slash)
+		return;
+	*slash = '\0';
+	if (dir_path[0] == '\0')
+		return;
+	{
+		char parent_path[1024];
+		char *parent_slash;
+
+		snprintf(parent_path, sizeof(parent_path), "%s", dir_path);
+		parent_slash = strrchr(parent_path, '/');
+		if (parent_slash) {
+			*parent_slash = '\0';
+			mkdir(parent_path, 0755);
+		}
+	}
+	mkdir(dir_path, 0755);
+}
+
+static void
+load_command_history(UI *ui)
+{
+	char path[1024];
+	FILE *file;
+	char line[EDITBUF_SIZE];
+
+	ui->command_history_count = 0;
+	if (!command_history_path(path, sizeof(path)))
+		return;
+	file = fopen(path, "r");
+	if (!file)
+		return;
+	while (fgets(line, sizeof(line), file)) {
+		size_t length = strlen(line);
+
+		while (length > 0 && (line[length - 1] == '\n' || line[length - 1] == '\r'))
+			line[--length] = '\0';
+		if (line[0] == '\0')
+			continue;
+		if (ui->command_history_count > 0 &&
+		    strcmp(ui->command_history[ui->command_history_count - 1], line) == 0)
+			continue;
+		if (ui->command_history_count < COMMAND_HISTORY_SIZE) {
+			snprintf(ui->command_history[ui->command_history_count++],
+			         EDITBUF_SIZE, "%s", line);
+		} else {
+			for (int index = 1; index < COMMAND_HISTORY_SIZE; index++) {
+				snprintf(ui->command_history[index - 1], EDITBUF_SIZE, "%s",
+				         ui->command_history[index]);
+			}
+			snprintf(ui->command_history[COMMAND_HISTORY_SIZE - 1],
+			         EDITBUF_SIZE, "%s", line);
+		}
+	}
+	fclose(file);
+}
+
+static void
+save_command_history(UI *ui)
+{
+	char path[1024];
+	FILE *file;
+
+	if (!command_history_path(path, sizeof(path)))
+		return;
+	ensure_parent_dir(path);
+	file = fopen(path, "w");
+	if (!file)
+		return;
+	for (int index = 0; index < ui->command_history_count; index++)
+		fprintf(file, "%s\n", ui->command_history[index]);
+	fclose(file);
+}
+
+
+
+static void
+command_history_add(UI *ui, const char *command)
+{
+	if (!command || command[0] == '\0')
+		return;
+	if (ui->command_history_count > 0 &&
+	    strcmp(ui->command_history[ui->command_history_count - 1], command) == 0)
+		return;
+	if (ui->command_history_count < COMMAND_HISTORY_SIZE) {
+		snprintf(ui->command_history[ui->command_history_count++],
+		         EDITBUF_SIZE, "%s", command);
+	} else {
+		for (int index = 1; index < COMMAND_HISTORY_SIZE; index++) {
+			snprintf(ui->command_history[index - 1], EDITBUF_SIZE, "%s",
+			         ui->command_history[index]);
+		}
+		snprintf(ui->command_history[COMMAND_HISTORY_SIZE - 1], EDITBUF_SIZE, "%s",
+		         command);
+	}
+	save_command_history(ui);
+}
+
+static void
+begin_command(UI *ui)
+{
+	ui->command_return_mode = ui->mode;
+	ui->mode = MODE_COMMAND;
+	ui->pending_command = 0;
+	command_clear(ui);
+	ui->command_history_pos = ui->command_history_count;
+	ui->command_saved[0] = '\0';
+}
+
+static void
+command_insert_char(UI *ui, char character)
+{
+	if (ui->command_len + 1 >= (int)sizeof(ui->commandbuf))
+		return;
+	memmove(ui->commandbuf + ui->command_cursor + 1,
+	        ui->commandbuf + ui->command_cursor,
+	        (size_t)(ui->command_len - ui->command_cursor) + 1);
+	ui->commandbuf[ui->command_cursor] = character;
+	ui->command_len++;
+	ui->command_cursor++;
+}
+
+static void
+command_backspace(UI *ui)
+{
+	if (ui->command_cursor <= 0)
+		return;
+	memmove(ui->commandbuf + ui->command_cursor - 1,
+	        ui->commandbuf + ui->command_cursor,
+	        (size_t)(ui->command_len - ui->command_cursor) + 1);
+	ui->command_cursor--;
+	ui->command_len--;
+}
+
+static int
+hex_digit_value(char character)
+{
+	if (character >= '0' && character <= '9')
+		return character - '0';
+	if (character >= 'a' && character <= 'f')
+		return 10 + (character - 'a');
+	if (character >= 'A' && character <= 'F')
+		return 10 + (character - 'A');
+	return -1;
+}
+
+static int
+parse_hex_color(const char *text, unsigned char *red, unsigned char *green,
+                unsigned char *blue)
+{
+	int red_value;
+	int green_value;
+	int blue_value;
+	size_t length;
+
+	if (!text || text[0] != '#')
+		return -1;
+	length = strlen(text + 1);
+	if (length == 3) {
+		red_value = hex_digit_value(text[1]);
+		green_value = hex_digit_value(text[2]);
+		blue_value = hex_digit_value(text[3]);
+		if (red_value < 0 || green_value < 0 || blue_value < 0)
+			return -1;
+		*red = (unsigned char)(red_value * 16 + red_value);
+		*green = (unsigned char)(green_value * 16 + green_value);
+		*blue = (unsigned char)(blue_value * 16 + blue_value);
+		return 0;
+	}
+	if (length == 6) {
+		int red_high = hex_digit_value(text[1]);
+		int red_low = hex_digit_value(text[2]);
+		int green_high = hex_digit_value(text[3]);
+		int green_low = hex_digit_value(text[4]);
+		int blue_high = hex_digit_value(text[5]);
+		int blue_low = hex_digit_value(text[6]);
+
+		if (red_high < 0 || red_low < 0 || green_high < 0 || green_low < 0 ||
+		    blue_high < 0 || blue_low < 0)
+			return -1;
+		*red = (unsigned char)(red_high * 16 + red_low);
+		*green = (unsigned char)(green_high * 16 + green_low);
+		*blue = (unsigned char)(blue_high * 16 + blue_low);
+		return 0;
+	}
+	return -1;
+}
+
+static void
+apply_bg_to_selection(UI *ui, unsigned char red, unsigned char green,
+                      unsigned char blue)
+{
+	int row_start = ui->cur_row;
+	int row_end = ui->cur_row;
+	int col_start = ui->cur_col;
+	int col_end = ui->cur_col;
+
+	if (ui->command_return_mode == MODE_VISUAL) {
+		row_start = MIN(ui->anchor_row, ui->cur_row);
+		row_end = MAX(ui->anchor_row, ui->cur_row);
+		col_start = MIN(ui->anchor_col, ui->cur_col);
+		col_end = MAX(ui->anchor_col, ui->cur_col);
+	}
+
+	undo_begin(ui);
+	for (int row = row_start; row <= row_end; row++) {
+		for (int col = col_start; col <= col_end; col++) {
+			Cell *cell = sheet_get_cell(ui->sheet, row, col);
+
+			record_set_bg(ui, row, col, cell, 1, red, green, blue);
+			sheet_set_cell_bg(ui->sheet, row, col, red, green, blue);
+		}
+	}
+	undo_commit(ui);
+}
+
+static void
+clear_bg_from_selection(UI *ui)
+{
+	int row_start = ui->cur_row;
+	int row_end = ui->cur_row;
+	int col_start = ui->cur_col;
+	int col_end = ui->cur_col;
+
+	if (ui->command_return_mode == MODE_VISUAL) {
+		row_start = MIN(ui->anchor_row, ui->cur_row);
+		row_end = MAX(ui->anchor_row, ui->cur_row);
+		col_start = MIN(ui->anchor_col, ui->cur_col);
+		col_end = MAX(ui->anchor_col, ui->cur_col);
+	}
+
+	undo_begin(ui);
+	for (int row = row_start; row <= row_end; row++) {
+		for (int col = col_start; col <= col_end; col++) {
+			Cell *cell = sheet_get_cell(ui->sheet, row, col);
+
+			record_set_bg(ui, row, col, cell, 0, 0, 0, 0);
+			sheet_clear_cell_bg(ui->sheet, row, col);
+		}
+	}
+	undo_commit(ui);
+}
+
+static void
+apply_fg_to_selection(UI *ui, unsigned char red, unsigned char green,
+                      unsigned char blue)
+{
+	int row_start = ui->cur_row;
+	int row_end = ui->cur_row;
+	int col_start = ui->cur_col;
+	int col_end = ui->cur_col;
+
+	if (ui->command_return_mode == MODE_VISUAL) {
+		row_start = MIN(ui->anchor_row, ui->cur_row);
+		row_end = MAX(ui->anchor_row, ui->cur_row);
+		col_start = MIN(ui->anchor_col, ui->cur_col);
+		col_end = MAX(ui->anchor_col, ui->cur_col);
+	}
+
+	undo_begin(ui);
+	for (int row = row_start; row <= row_end; row++) {
+		for (int col = col_start; col <= col_end; col++) {
+			Cell *cell = sheet_get_cell(ui->sheet, row, col);
+
+			record_set_fg(ui, row, col, cell, 1, red, green, blue);
+			sheet_set_cell_fg(ui->sheet, row, col, red, green, blue);
+		}
+	}
+	undo_commit(ui);
+}
+
+static void
+clear_fg_from_selection(UI *ui)
+{
+	int row_start = ui->cur_row;
+	int row_end = ui->cur_row;
+	int col_start = ui->cur_col;
+	int col_end = ui->cur_col;
+
+	if (ui->command_return_mode == MODE_VISUAL) {
+		row_start = MIN(ui->anchor_row, ui->cur_row);
+		row_end = MAX(ui->anchor_row, ui->cur_row);
+		col_start = MIN(ui->anchor_col, ui->cur_col);
+		col_end = MAX(ui->anchor_col, ui->cur_col);
+	}
+
+	undo_begin(ui);
+	for (int row = row_start; row <= row_end; row++) {
+		for (int col = col_start; col <= col_end; col++) {
+			Cell *cell = sheet_get_cell(ui->sheet, row, col);
+
+			record_set_fg(ui, row, col, cell, 0, 0, 0, 0);
+			sheet_clear_cell_fg(ui->sheet, row, col);
+		}
+	}
+	undo_commit(ui);
+}
+
+static void
+execute_command(UI *ui)
+{
+	char command_name[16];
+	char argument[32];
+	int matched;
+
+	command_history_add(ui, ui->commandbuf);
+	matched = sscanf(ui->commandbuf, "%15s %31s", command_name, argument);
+	if (matched >= 1 && strcmp(command_name, "bg") == 0) {
+		unsigned char red;
+		unsigned char green;
+		unsigned char blue;
+
+		if (matched == 2 && strcmp(argument, "none") == 0) {
+			clear_bg_from_selection(ui);
+			set_status(ui, "");
+		} else if (matched == 2 && parse_hex_color(argument, &red, &green, &blue) == 0) {
+			apply_bg_to_selection(ui, red, green, blue);
+			set_status(ui, "");
+		} else {
+			set_status(ui, "error: use :bg #rgb, #rrggbb, or none");
+		}
+	} else if (matched >= 1 && strcmp(command_name, "fg") == 0) {
+		unsigned char red;
+		unsigned char green;
+		unsigned char blue;
+
+		if (matched == 2 && strcmp(argument, "none") == 0) {
+			clear_fg_from_selection(ui);
+			set_status(ui, "");
+		} else if (matched == 2 && parse_hex_color(argument, &red, &green, &blue) == 0) {
+			apply_fg_to_selection(ui, red, green, blue);
+			set_status(ui, "");
+		} else {
+			set_status(ui, "error: use :fg #rgb, #rrggbb, or none");
+		}
+	} else if (ui->commandbuf[0] != '\0') {
+		set_status(ui, "error: unknown command");
+	}
+
+	ui->mode = ui->command_return_mode;
+	command_clear(ui);
 }
 
 static void
@@ -104,8 +1150,35 @@ move_cur(UI *ui, int delta_row, int delta_col)
 }
 
 static int
+handle_shift_arrow(UI *ui, Key *key)
+{
+	switch (key->type) {
+	case KEY_SHIFT_UP:
+		begin_selection(ui);
+		move_cur(ui, -1, 0);
+		return 1;
+	case KEY_SHIFT_DOWN:
+		begin_selection(ui);
+		move_cur(ui, 1, 0);
+		return 1;
+	case KEY_SHIFT_LEFT:
+		begin_selection(ui);
+		move_cur(ui, 0, -1);
+		return 1;
+	case KEY_SHIFT_RIGHT:
+		begin_selection(ui);
+		move_cur(ui, 0, 1);
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static int
 handle_movement_key(UI *ui, Key *key)
 {
+	if (handle_shift_arrow(ui, key))
+		return 1;
 	switch (key->type) {
 	case KEY_UP:
 		move_cur(ui, -1, 0);
@@ -132,53 +1205,167 @@ handle_movement_key(UI *ui, Key *key)
 		ui->cur_col = MAX_COL;
 		return 1;
 	case KEY_DELETE:
-	case KEY_BACKSPACE:
+	case KEY_BACKSPACE: {
+		Cell *cell = sheet_get_cell(ui->sheet, ui->cur_row, ui->cur_col);
+		const char *before = (cell && cell->formula) ? cell->formula : NULL;
+
+		undo_begin(ui);
+		record_set_input(ui, ui->cur_row, ui->cur_col, before, NULL);
 		sheet_set_input(ui->sheet, ui->cur_row, ui->cur_col, "");
+		undo_commit(ui);
 		return 1;
+	}
 	default:
 		return 0;
 	}
+}
+
+
+static void
+change_column_width(UI *ui, int delta)
+{
+	int before = sheet_get_col_width(ui->sheet, ui->cur_col);
+	int after = before + delta;
+
+	if (after < MIN_COL_WIDTH)
+		after = MIN_COL_WIDTH;
+	if (after > MAX_COL_WIDTH)
+		after = MAX_COL_WIDTH;
+	undo_begin(ui);
+	record_set_col_width(ui, ui->cur_col, before, after);
+	sheet_set_col_width(ui->sheet, ui->cur_col, after);
+	undo_commit(ui);
 }
 
 static void
 handle_normal_key(UI *ui, Key *key)
 {
 	if (key->type == KEY_CHAR) {
-		if ((char)key->ch == KEY_INSERT_MODE)
-			enter_insert(ui);
-		else if ((char)key->ch == KEY_VISUAL_MODE)
+		char character = (char)key->ch;
+
+		if (ui->pending_command == 'c') {
+			if (character == '>')
+				change_column_width(ui, 1);
+			else if (character == '<')
+				change_column_width(ui, -1);
+			ui->pending_command = 0;
+			return;
+		}
+
+		if (character == 'c') {
+			ui->pending_command = 'c';
+			return;
+		}
+		if (character == ':') {
+			begin_command(ui);
+			return;
+		}
+		if (character == 'y') {
+			(void)copy_selection(ui, 0);
+			return;
+		}
+		if (character == 'd') {
+			(void)copy_selection(ui, 1);
+			return;
+		}
+		if (character == 'p') {
+			paste_clipboard(ui);
+			return;
+		}
+		if (character == 'u') {
+			do_undo(ui);
+			return;
+		}
+		if (character == 'U') {
+			do_redo(ui);
+			return;
+		}
+		if (character == '/') {
+			begin_search(ui);
+			return;
+		}
+		if (character == 'n') {
+			if (ui->last_search[0] != '\0') {
+				int row, col;
+				if (find_match(ui, ui->last_search, 1, &row, &col)) { ui->cur_row = row; ui->cur_col = col; }
+				else set_status(ui, "pattern not found");
+			} else set_status(ui, "no previous search");
+			return;
+		}
+		if (character == 'N') {
+			if (ui->last_search[0] != '\0') {
+				int row, col;
+				if (find_match(ui, ui->last_search, 0, &row, &col)) { ui->cur_row = row; ui->cur_col = col; }
+				else set_status(ui, "pattern not found");
+			} else set_status(ui, "no previous search");
+			return;
+		}
+		if (character == KEY_INSERT_MODE) {
+			/* Editar celda (vacía): siempre desde Normal con 'i'. */
+			ui->pending_command = 0;
+			begin_edit(ui, "", 1);
+			return;
+		}
+		if (character == '=') {
+			/* Iniciar fórmula directamente en modo referencia. */
+			ui->pending_command = 0;
+			begin_edit(ui, "=", 1);
+			return;
+		}
+		if (character == 'e') {
+			Cell *cell = sheet_get_cell(ui->sheet, ui->cur_row, ui->cur_col);
+			const char *text = (cell && cell->formula) ? cell->formula : "";
+
+			ui->pending_command = 0;
+			begin_edit(ui, text, 0);
+			return;
+		}
+		if (character == KEY_VISUAL_MODE) {
+			ui->pending_command = 0;
 			enter_visual(ui);
+			return;
+		}
+		ui->pending_command = 0;
+		return;
+	}
+
+	ui->pending_command = 0;
+	if (key->type == KEY_CTRL_S) {
+		save_sheet(ui);
 		return;
 	}
 	if (key->type == KEY_CTRL_Q) {
 		ui->running = 0;
 		return;
 	}
-	if (key->type == KEY_ESC)
+	if (key->type == KEY_ESC) {
+		ui->pending_command = 0;
 		return; /* already in normal mode */
+	}
 	(void)handle_movement_key(ui, key);
 }
 
-static void
-handle_insert_ready_key(UI *ui, Key *key)
-{
-	char initial[2];
 
-	if (key->type == KEY_ESC) {
-		enter_normal(ui);
-		return;
+
+static void
+clear_selected_cells(UI *ui)
+{
+	int row_start = MIN(ui->anchor_row, ui->cur_row);
+	int row_end = MAX(ui->anchor_row, ui->cur_row);
+	int col_start = MIN(ui->anchor_col, ui->cur_col);
+	int col_end = MAX(ui->anchor_col, ui->cur_col);
+
+	undo_begin(ui);
+	for (int row = row_start; row <= row_end; row++) {
+		for (int col = col_start; col <= col_end; col++) {
+			Cell *cell = sheet_get_cell(ui->sheet, row, col);
+			const char *before = (cell && cell->formula) ? cell->formula : NULL;
+
+			record_set_input(ui, row, col, before, NULL);
+			sheet_set_input(ui->sheet, row, col, "");
+		}
 	}
-	if (key->type == KEY_CTRL_Q) {
-		ui->running = 0;
-		return;
-	}
-	if (key->type == KEY_CHAR) {
-		initial[0] = (char)key->ch;
-		initial[1] = '\0';
-		begin_edit(ui, initial);
-		return;
-	}
-	(void)handle_movement_key(ui, key);
+	undo_commit(ui);
 }
 
 static void
@@ -188,30 +1375,173 @@ handle_visual_key(UI *ui, Key *key)
 		enter_normal(ui);
 		return;
 	}
+	if (key->type == KEY_CHAR && (char)key->ch == ':') {
+		begin_command(ui);
+		return;
+	}
+	if (key->type == KEY_CHAR && (char)key->ch == '/') {
+		begin_search(ui);
+		return;
+	}
+	if (key->type == KEY_CHAR && (char)key->ch == 'n') {
+		if (ui->last_search[0] != '\0') { int row,col; if (find_match(ui, ui->last_search, 1, &row, &col)) { ui->cur_row=row; ui->cur_col=col; } else set_status(ui, "pattern not found"); } else set_status(ui, "no previous search");
+		return;
+	}
+	if (key->type == KEY_CHAR && (char)key->ch == 'N') {
+		if (ui->last_search[0] != '\0') { int row,col; if (find_match(ui, ui->last_search, 0, &row, &col)) { ui->cur_row=row; ui->cur_col=col; } else set_status(ui, "pattern not found"); } else set_status(ui, "no previous search");
+		return;
+	}
+	if (key->type == KEY_CTRL_S) {
+		save_sheet(ui);
+		return;
+	}
 	if (key->type == KEY_CTRL_Q) {
 		ui->running = 0;
 		return;
 	}
+	if (key->type == KEY_CHAR && (char)key->ch == 'y') {
+		(void)copy_selection(ui, 0);
+		enter_normal(ui);
+		return;
+	}
+	if (key->type == KEY_CHAR && (char)key->ch == 'd') {
+		(void)copy_selection(ui, 1);
+		enter_normal(ui);
+		return;
+	}
+	if (key->type == KEY_CHAR && (char)key->ch == 'p') {
+		paste_clipboard(ui);
+		enter_normal(ui);
+		return;
+	}
+	if (key->type == KEY_DELETE || key->type == KEY_BACKSPACE) {
+		clear_selected_cells(ui);
+		enter_normal(ui);
+		return;
+	}
+	if (handle_shift_arrow(ui, key))
+		return;
 	if (is_arrow(key->type))
 		move_cur(ui,
 		         key->type == KEY_UP ? -1 : (key->type == KEY_DOWN ? 1 : 0),
 		         key->type == KEY_LEFT ? -1 : (key->type == KEY_RIGHT ? 1 : 0));
 }
 
+static int
+is_ref_pick_arrow(KeyType key_type)
+{
+	return is_arrow(key_type) || key_type == KEY_SHIFT_UP ||
+	       key_type == KEY_SHIFT_DOWN || key_type == KEY_SHIFT_LEFT ||
+	       key_type == KEY_SHIFT_RIGHT;
+}
+
+static int
+is_shift_arrow_key(KeyType key_type)
+{
+	return key_type == KEY_SHIFT_UP || key_type == KEY_SHIFT_DOWN ||
+	       key_type == KEY_SHIFT_LEFT || key_type == KEY_SHIFT_RIGHT;
+}
+
+static void
+handle_command_key(UI *ui, Key *key)
+{
+	switch (key->type) {
+	case KEY_ESC:
+		ui->mode = ui->command_return_mode;
+		command_clear(ui);
+		break;
+	case KEY_ENTER:
+		execute_command(ui);
+		break;
+	case KEY_BACKSPACE:
+		command_backspace(ui);
+		ui->command_history_pos = ui->command_history_count;
+		ui->command_saved[0] = '\0';
+		break;
+	case KEY_LEFT:
+		if (ui->command_cursor > 0)
+			ui->command_cursor--;
+		break;
+	case KEY_RIGHT:
+		if (ui->command_cursor < ui->command_len)
+			ui->command_cursor++;
+		break;
+	case KEY_UP:
+		if (ui->command_history_count > 0 && ui->command_history_pos > 0) {
+			if (ui->command_history_pos == ui->command_history_count)
+				snprintf(ui->command_saved, sizeof(ui->command_saved), "%s", ui->commandbuf);
+			ui->command_history_pos--;
+			command_set_text(ui, ui->command_history[ui->command_history_pos]);
+		}
+		break;
+	case KEY_DOWN:
+		if (ui->command_history_pos < ui->command_history_count) {
+			ui->command_history_pos++;
+			if (ui->command_history_pos == ui->command_history_count)
+				command_set_text(ui, ui->command_saved);
+			else
+				command_set_text(ui, ui->command_history[ui->command_history_pos]);
+		}
+		break;
+	case KEY_HOME:
+		ui->command_cursor = 0;
+		break;
+	case KEY_END:
+		ui->command_cursor = ui->command_len;
+		break;
+	case KEY_CHAR:
+		command_insert_char(ui, (char)key->ch);
+		ui->command_history_pos = ui->command_history_count;
+		ui->command_saved[0] = '\0';
+		break;
+	default:
+		break;
+	}
+}
+
+static void
+handle_search_key(UI *ui, Key *key)
+{
+	switch (key->type) {
+	case KEY_ESC:
+		ui->mode = ui->command_return_mode;
+		search_clear(ui);
+		break;
+	case KEY_ENTER:
+		run_search(ui, 1);
+		break;
+	case KEY_BACKSPACE:
+		search_backspace(ui);
+		break;
+	case KEY_LEFT:
+		if (ui->search_cursor > 0)
+			ui->search_cursor--;
+		break;
+	case KEY_RIGHT:
+		if (ui->search_cursor < ui->search_len)
+			ui->search_cursor++;
+		break;
+	case KEY_HOME:
+		ui->search_cursor = 0;
+		break;
+	case KEY_END:
+		ui->search_cursor = ui->search_len;
+		break;
+	case KEY_CHAR:
+		search_insert_char(ui, (char)key->ch);
+		break;
+	default:
+		break;
+	}
+}
+
 static void
 handle_insert_edit_key(UI *ui, Key *key)
 {
-	if (ui->point_mode && is_arrow(key->type)) {
-		edit_move_ref_pick(ui, key->type);
-		edit_update_ref_pick(ui);
-		return;
-	}
-
-	if (!ui->point_mode && ui->editbuf[0] == '=' &&
-	    edit_can_pick_ref(ui->editbuf, ui->edit_cursor) &&
-	    is_arrow(key->type)) {
-		edit_start_ref_pick(ui);
-		edit_move_ref_pick(ui, key->type);
+	/* Arrows only pick references when already in [INSERT:REF];
+	 * moving the text cursor must never activate ref pick. */
+	if (ui->point_mode && is_ref_pick_arrow(key->type)) {
+		edit_move_ref_pick(ui, key->type, is_shift_arrow_key(key->type));
 		edit_update_ref_pick(ui);
 		return;
 	}
@@ -225,9 +1555,19 @@ handle_insert_edit_key(UI *ui, Key *key)
 		commit_edit(ui);
 		move_cur(ui, 0, 1);
 		break;
+	case KEY_SHIFT_TAB:
+		/* Toggle manual INSERT:REF / INSERT:EDIT; while in EDIT,
+		 * auto ref pick stays off so literal text (e.g. '$') can be typed. */
+		if (ui->point_mode) {
+			edit_end_ref_pick(ui);
+			ui->ref_pick_lock = 1;
+		} else {
+			ui->ref_pick_lock = 0;
+			edit_start_ref_pick(ui);
+		}
+		break;
 	case KEY_ESC:
-		/* 1) exit ref pick; 2) cancel edit;
-		 * 3) handle_insert_ready_key -> normal. */
+		/* 1) exit ref pick; 2) cancel edit and return to Normal. */
 		if (ui->point_mode)
 			edit_end_ref_pick(ui);
 		else
@@ -296,6 +1636,10 @@ handle_insert_edit_key(UI *ui, Key *key)
 		}
 		break;
 	}
+	case KEY_CTRL_S:
+		commit_edit(ui);
+		save_sheet(ui);
+		break;
 	case KEY_CTRL_Q:
 		cancel_edit(ui);
 		ui->running = 0;
@@ -306,20 +1650,24 @@ handle_insert_edit_key(UI *ui, Key *key)
 }
 
 void
-ui_init(UI *ui, Sheet *sheet)
+ui_init(UI *ui, Sheet *sheet, const char *file_path)
 {
 	memset(ui, 0, sizeof(*ui));
 	ui->sheet = sheet;
+	ui->file_path = file_path;
 	ui->mode = INITIAL_MODE;
-	ui->phase = INSERT_READY;
 	ui->cur_row = 0;
 	ui->cur_col = 0;
 	ui->view_row = 0;
 	ui->view_col = 0;
 	ui->anchor_row = 0;
 	ui->anchor_col = 0;
+	ui->pending_command = 0;
+	ui->command_return_mode = MODE_NORMAL;
 	ui->running = 1;
 	edit_clear(ui);
+	command_clear(ui);
+	load_command_history(ui);
 	term_size(&ui->rows, &ui->cols);
 }
 
@@ -334,6 +1682,7 @@ ui_run(UI *ui)
 			break;
 		if (key.type == KEY_NONE)
 			continue;
+		clear_status(ui);
 
 		switch (ui->mode) {
 		case MODE_NORMAL:
@@ -342,11 +1691,14 @@ ui_run(UI *ui)
 		case MODE_VISUAL:
 			handle_visual_key(ui, &key);
 			break;
+		case MODE_COMMAND:
+			handle_command_key(ui, &key);
+			break;
+		case MODE_SEARCH:
+			handle_search_key(ui, &key);
+			break;
 		case MODE_INSERT:
-			if (ui->phase == INSERT_EDIT)
-				handle_insert_edit_key(ui, &key);
-			else
-				handle_insert_ready_key(ui, &key);
+			handle_insert_edit_key(ui, &key);
 			break;
 		}
 		render_ui(ui);
