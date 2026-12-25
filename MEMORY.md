@@ -45,7 +45,7 @@ Este documento registra mejoras posibles sin afirmar que todas sean prioridad in
 
 - Riesgo: texto simple puede existir en `formula` y en `TYPE_TEXT.text`.
 - Mejora: reutilizar el raw text o representar texto calculado sin otra asignación cuando sea un literal simple.
-- Estado: pendiente.
+- Estado: implementado (`Value.text` puede ser NULL como alias compartido; `text_owned` distingue alias, textos propios y errores).
 
 ## 8. Estilos compactos
 

@@ -29,15 +29,16 @@ value_init(Value *value)
 	value->type = TYPE_EMPTY;
 	value->num = 0.0;
 	value->text = NULL;
+	value->text_owned = 0;
 }
 
 void
 sheet_value_free(Value *value)
 {
-	if ((value->type == TYPE_TEXT || value->type == TYPE_ERR) && value->text) {
+	if (value->text_owned && value->text)
 		free(value->text);
-		value->text = NULL;
-	}
+	value->text = NULL;
+	value->text_owned = 0;
 	value->type = TYPE_EMPTY;
 	value->num = 0.0;
 }
@@ -327,6 +328,7 @@ eval_cell(Sheet *sheet, Cell *cell)
 		sheet_value_free(&cell->value);
 		cell->value.type = TYPE_ERR;
 		cell->value.text = estrdup("#CYCLE!");
+		cell->value.text_owned = 1;
 		return;
 	}
 	if (!cell->dirty)
@@ -362,7 +364,8 @@ eval_cell(Sheet *sheet, Cell *cell)
 			cell->value.num = number;
 		} else {
 			cell->value.type = TYPE_TEXT;
-			cell->value.text = estrdup(cell->formula);
+			cell->value.text = NULL;
+			cell->value.text_owned = 0;
 		}
 	}
 
@@ -503,7 +506,9 @@ sheet_cell_display(const Cell *cell, char *buffer, size_t bufsize)
 		format_number_display(cell->value.num, buffer, bufsize);
 		return buffer;
 	case TYPE_TEXT:
-		return cell->value.text ? cell->value.text : "";
+		if (cell->value.text)
+			return cell->value.text;
+		return (cell->formula && cell->formula[0] != '\0') ? cell->formula : "";
 	case TYPE_ERR:
 		return cell->value.text ? cell->value.text : "#ERR!";
 	default:

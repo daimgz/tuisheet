@@ -14,7 +14,8 @@ typedef enum {
 typedef struct {
 	ValType type;
 	double num;
-	char *text; /* owns the text when type is TYPE_TEXT or TYPE_ERR */
+	char *text; /* TYPE_TEXT/TYPE_ERR text; may be NULL for shared formula text */
+	unsigned char text_owned;
 } Value;
 
 typedef struct Cell Cell;

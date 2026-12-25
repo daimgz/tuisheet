@@ -503,8 +503,11 @@ cell_numeric_value(Parser *parser, int row, int col)
 	}
 	if (cell->value.type == TYPE_TEXT) {
 		double number;
+		const char *text = cell->value.text;
 
-		if (text_to_number(cell->value.text, &number))
+		if (!text)
+			text = cell->formula;
+		if (text_to_number(text, &number))
 			return number;
 		set_err(parser, ERR_VALUE);
 		return 0;
@@ -531,8 +534,11 @@ cell_value(Parser *parser, int row, int col)
 	}
 	if (cell->value.type == TYPE_TEXT) {
 		ExprValue value = expr_num(0);
+		const char *text = cell->value.text;
 
-		value.text = estrdup(cell->value.text ? cell->value.text : "");
+		if (!text && cell->formula)
+			text = cell->formula;
+		value.text = estrdup(text ? text : "");
 		return value;
 	}
 	return expr_num(0);
@@ -862,6 +868,7 @@ formula_eval(Sheet *sheet, const char *expr, Value *out, RefList *refs)
 	out->type = TYPE_EMPTY;
 	out->num = 0;
 	out->text = NULL;
+	out->text_owned = 0;
 	if (!expr)
 		return;
 
@@ -885,18 +892,21 @@ formula_eval(Sheet *sheet, const char *expr, Value *out, RefList *refs)
 		expr_value_free(&value);
 		out->type = TYPE_ERR;
 		out->text = estrdup(parser.errstr ? parser.errstr : ERR_GENERIC);
+		out->text_owned = 1;
 		out->num = 0;
 		return;
 	}
 	if (value.text) {
 		out->type = TYPE_TEXT;
 		out->text = value.text; /* transfiere la propiedad */
+		out->text_owned = 1;
 		out->num = 0;
 		return;
 	}
 	if (!isfinite(value.num)) {
 		out->type = TYPE_ERR;
 		out->text = estrdup(ERR_NUM);
+		out->text_owned = 1;
 		return;
 	}
 	out->type = TYPE_NUM;
