@@ -51,6 +51,7 @@ Este documento registra mejoras posibles sin afirmar que todas sean prioridad in
 
 - Riesgo: `Cell` siempre reserva RGB bg y fg para todas las celdas.
 - Mejora: guardar estilos en un pequeño objeto/puntero compartido o tabla de colores solo para celdas con estilo.
+- Preparación: `src/cell.c`/`src/cell.h` separan la lógica de celda y encapsulan el estilo tras `cell_style`, `cell_has_bg/fg` y `cell_bg/fg_color`.
 - Estado: pendiente.
 
 ## 9. Hash table más compacta

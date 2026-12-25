@@ -281,21 +281,29 @@ render_grid(UI *ui, int view_rows, int view_cols,
 			else if (is_current)
 				term_printf(STYLE_ACTIVE);
 			else {
-				if (cell && cell->has_bg)
+				if (cell_has_bg(cell)) {
+					unsigned char red, green, blue;
+
+					cell_bg_color(cell, &red, &green, &blue);
 					term_printf("\x1b[48;2;%u;%u;%um",
-					            (unsigned int)cell->bg_red,
-					            (unsigned int)cell->bg_green,
-					            (unsigned int)cell->bg_blue);
-				if (cell && cell->has_fg)
+					            (unsigned int)red,
+					            (unsigned int)green,
+					            (unsigned int)blue);
+				}
+				if (cell_has_fg(cell)) {
+					unsigned char red, green, blue;
+
+					cell_fg_color(cell, &red, &green, &blue);
 					term_printf("\x1b[38;2;%u;%u;%um",
-					            (unsigned int)cell->fg_red,
-					            (unsigned int)cell->fg_green,
-					            (unsigned int)cell->fg_blue);
+					            (unsigned int)red,
+					            (unsigned int)green,
+					            (unsigned int)blue);
+				}
 			}
 
 			term_write(cell_text, (size_t)col_width);
 
-			if (is_active_in_range || is_point || is_point_range || is_selected || is_current || (cell && (cell->has_bg || cell->has_fg)))
+			if (is_active_in_range || is_point || is_point_range || is_selected || is_current || cell_has_bg(cell) || cell_has_fg(cell))
 				term_printf("\x1b[0m");
 		}
 		term_printf("\x1b[K");

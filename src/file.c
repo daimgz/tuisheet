@@ -54,7 +54,7 @@ collect_cells(Sheet *sheet, Cell ***out_cells, int *out_count)
 	cells = ecalloc((size_t)sheet->count, sizeof(Cell *));
 	for (int bucket = 0; bucket < sheet->nbuckets; bucket++) {
 		for (Cell *cell = sheet->buckets[bucket]; cell; cell = cell->next) {
-			if ((cell->formula && cell->formula[0] != '\0') || cell->has_bg)
+			if ((cell->formula && cell->formula[0] != '\0') || cell_has_bg(cell))
 				cells[index++] = cell;
 		}
 	}
@@ -171,9 +171,9 @@ sheet_save(Sheet *sheet, const char *path)
 
 		if (length >= EDITBUF_SIZE)
 			continue;
-		if (cell->has_bg)
+		if (cell_has_bg(cell))
 			flags |= CELL_FLAG_BG;
-		if (cell->has_fg)
+		if (cell_has_fg(cell))
 			flags |= CELL_FLAG_FG;
 
 		put_u16_le(record, (unsigned int)cell->row);
@@ -182,21 +182,17 @@ sheet_save(Sheet *sheet, const char *path)
 		put_u16_le(record + 4, (unsigned int)length);
 		if (fwrite(record, 1, sizeof(record), file) != sizeof(record))
 			goto fail;
-		if (cell->has_bg) {
+		if (cell_has_bg(cell)) {
 			unsigned char color[3];
 
-			color[0] = cell->bg_red;
-			color[1] = cell->bg_green;
-			color[2] = cell->bg_blue;
+			cell_bg_color(cell, &color[0], &color[1], &color[2]);
 			if (fwrite(color, 1, sizeof(color), file) != sizeof(color))
 				goto fail;
 		}
-		if (cell->has_fg) {
+		if (cell_has_fg(cell)) {
 			unsigned char color[3];
 
-			color[0] = cell->fg_red;
-			color[1] = cell->fg_green;
-			color[2] = cell->fg_blue;
+			cell_fg_color(cell, &color[0], &color[1], &color[2]);
 			if (fwrite(color, 1, sizeof(color), file) != sizeof(color))
 				goto fail;
 		}

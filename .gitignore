@@ -1,6 +1,7 @@
 *.o
 *.d
 /tuisheet
+/test/cell_sheet
 /config.h
 refs/
 *.tar

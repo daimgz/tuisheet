@@ -1,6 +1,6 @@
 include config.mk
 
-SRC = src/main.c src/term.c src/sheet.c src/formula.c src/formula_functions.c src/file.c src/edit.c src/render.c src/ui.c src/util.c
+SRC = src/main.c src/term.c src/cell.c src/sheet.c src/formula.c src/formula_functions.c src/file.c src/edit.c src/render.c src/ui.c src/util.c
 OBJ = ${SRC:.c=.o}
 BIN = tuisheet
 PYTHON = python3
@@ -19,10 +19,12 @@ ${BIN}: ${OBJ}
 	${CC} ${CFLAGS} -o $@ ${OBJ} ${LDFLAGS}
 
 clean:
-	rm -f ${OBJ} ${BIN}
+	rm -f ${OBJ} ${BIN} test/cell_sheet
 
 check: ${BIN}
 	${PYTHON} test/smoke.py
+	${CC} ${CFLAGS} -I. -o test/cell_sheet test/cell_sheet.c src/cell.c src/sheet.c src/formula.c src/formula_functions.c src/file.c src/util.c ${LDFLAGS}
+	./test/cell_sheet
 
 install: all
 	mkdir -p ${DESTDIR}${BINDIR}
@@ -35,7 +37,7 @@ uninstall:
 dist: clean
 	mkdir -p ${BIN}-${VERSION}
 	cp -R Makefile README.md LICENSE config.def.h config.mk ${SRC} \
-		src/term.h src/sheet.h src/formula.h src/file.h src/edit.h src/render.h src/ui.h src/util.h \
+		src/term.h src/cell.h src/sheet.h src/formula.h src/formula_functions.h src/file.h src/edit.h src/render.h src/ui.h src/util.h \
 		patches test ${BIN}-${VERSION}
 	tar -cf ${BIN}-${VERSION}.tar ${BIN}-${VERSION}
 	gzip -f ${BIN}-${VERSION}.tar

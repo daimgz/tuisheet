@@ -2,47 +2,8 @@
 #define SHEET_H
 
 #include <stddef.h>
+#include "cell.h"
 #include "config.h"
-
-typedef enum {
-	TYPE_EMPTY = 0,
-	TYPE_NUM,
-	TYPE_TEXT,
-	TYPE_ERR
-} ValType;
-
-typedef struct {
-	ValType type;
-	double num;
-	char *text; /* TYPE_TEXT/TYPE_ERR text; may be NULL for shared formula text */
-	unsigned char text_owned;
-} Value;
-
-typedef struct Cell Cell;
-struct Cell {
-	int row;
-	int col;
-	char *formula; /* raw input; NULL means empty */
-	Value value;
-	unsigned char bg_red;
-	unsigned char bg_green;
-	unsigned char bg_blue;
-	unsigned char has_bg;
-	unsigned char fg_red;
-	unsigned char fg_green;
-	unsigned char fg_blue;
-	unsigned char has_fg;
-
-	Cell **sources;
-	int source_count;
-	int source_cap;
-	Cell **targets;
-	int target_count;
-	int target_cap;
-	unsigned char dirty;
-	unsigned char visiting;
-	Cell *next;
-};
 
 typedef struct {
 	Cell **buckets;

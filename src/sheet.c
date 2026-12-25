@@ -2,18 +2,16 @@
 #include "formula.h"
 #include "util.h"
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define SHEET_BUCKETS    1024
+#define SHEET_BUCKETS       1024
 #define TARGETS_INIT_CAP    4
 #define TARGETS_GROW_FACTOR 2
-#define COLNAME_TMP      16
-#define ALPHABET_SIZE    26
-#define HASH_ROW_MUL     131542391u
-#define HASH_COL_MUL     2654435761u
-#define NUM_INT_LIMIT    1e15
+#define COLNAME_TMP         16
+#define ALPHABET_SIZE       26
+#define HASH_ROW_MUL        131542391u
+#define HASH_COL_MUL        2654435761u
 
 static unsigned int
 hash_rc(int row, int col)
@@ -23,47 +21,10 @@ hash_rc(int row, int col)
 	return hash;
 }
 
-static void
-value_init(Value *value)
-{
-	value->type = TYPE_EMPTY;
-	value->num = 0.0;
-	value->text = NULL;
-	value->text_owned = 0;
-}
-
 void
 sheet_value_free(Value *value)
 {
-	if (value->text_owned && value->text)
-		free(value->text);
-	value->text = NULL;
-	value->text_owned = 0;
-	value->type = TYPE_EMPTY;
-	value->num = 0.0;
-}
-
-static Cell *
-cell_new(int row, int col)
-{
-	Cell *cell = ecalloc(1, sizeof(Cell));
-
-	cell->row = row;
-	cell->col = col;
-	value_init(&cell->value);
-	return cell;
-}
-
-static void
-cell_free(Cell *cell)
-{
-	if (!cell)
-		return;
-	free(cell->formula);
-	sheet_value_free(&cell->value);
-	free(cell->sources);
-	free(cell->targets);
-	free(cell);
+	value_free(value);
 }
 
 static void sheet_remove_empty_cell(Sheet *sheet, Cell *cell);
@@ -168,10 +129,7 @@ sheet_set_cell_bg(Sheet *sheet, int row, int col, unsigned char red,
 
 	if (!cell)
 		return;
-	cell->has_bg = 1;
-	cell->bg_red = red;
-	cell->bg_green = green;
-	cell->bg_blue = blue;
+	cell_set_bg(cell, red, green, blue);
 }
 
 void
@@ -181,10 +139,7 @@ sheet_clear_cell_bg(Sheet *sheet, int row, int col)
 
 	if (!cell)
 		return;
-	cell->has_bg = 0;
-	cell->bg_red = 0;
-	cell->bg_green = 0;
-	cell->bg_blue = 0;
+	cell_clear_bg(cell);
 	sheet_remove_empty_cell(sheet, cell);
 }
 
@@ -196,10 +151,7 @@ sheet_set_cell_fg(Sheet *sheet, int row, int col, unsigned char red,
 
 	if (!cell)
 		return;
-	cell->has_fg = 1;
-	cell->fg_red = red;
-	cell->fg_green = green;
-	cell->fg_blue = blue;
+	cell_set_fg(cell, red, green, blue);
 }
 
 void
@@ -209,10 +161,7 @@ sheet_clear_cell_fg(Sheet *sheet, int row, int col)
 
 	if (!cell)
 		return;
-	cell->has_fg = 0;
-	cell->fg_red = 0;
-	cell->fg_green = 0;
-	cell->fg_blue = 0;
+	cell_clear_fg(cell);
 	sheet_remove_empty_cell(sheet, cell);
 }
 
@@ -259,9 +208,7 @@ clear_sources(Cell *cell)
 static int
 cell_is_empty(const Cell *cell)
 {
-	return (!cell->formula || cell->formula[0] == '\0') &&
-	       cell->value.type == TYPE_EMPTY &&
-	       !cell->has_bg && !cell->has_fg &&
+	return !cell_has_content(cell) &&
 	       cell->source_count == 0 && cell->target_count == 0;
 }
 
@@ -325,10 +272,7 @@ eval_cell(Sheet *sheet, Cell *cell)
 	if (!cell)
 		return;
 	if (cell->visiting) {
-		sheet_value_free(&cell->value);
-		cell->value.type = TYPE_ERR;
-		cell->value.text = estrdup("#CYCLE!");
-		cell->value.text_owned = 1;
+		cell_set_error(cell, "#CYCLE!");
 		return;
 	}
 	if (!cell->dirty)
@@ -340,8 +284,7 @@ eval_cell(Sheet *sheet, Cell *cell)
 			eval_cell(sheet, cell->sources[index]);
 	}
 
-	sheet_value_free(&cell->value);
-	value_init(&cell->value);
+	cell_reset_value(cell);
 
 	if (!cell->formula || cell->formula[0] == '\0') {
 		cell->dirty = 0;
@@ -359,14 +302,10 @@ eval_cell(Sheet *sheet, Cell *cell)
 		char *end = NULL;
 		double number = strtod(cell->formula, &end);
 
-		if (end != cell->formula && *end == '\0') {
-			cell->value.type = TYPE_NUM;
-			cell->value.num = number;
-		} else {
-			cell->value.type = TYPE_TEXT;
-			cell->value.text = NULL;
-			cell->value.text_owned = 0;
-		}
+		if (end != cell->formula && *end == '\0')
+			cell_set_num(cell, number);
+		else
+			cell_set_shared_text(cell);
 	}
 
 	cell->dirty = 0;
@@ -406,7 +345,7 @@ sheet_set_input(Sheet *sheet, int row, int col, const char *input)
 		reflist_init(&refs);
 		value_init(&tmp);
 		formula_eval(sheet, cell->formula + 1, &tmp, &refs);
-		sheet_value_free(&tmp);
+		value_free(&tmp);
 		reflist_unique(&refs);
 		set_sources(sheet, cell, &refs);
 		reflist_free(&refs);
@@ -439,81 +378,8 @@ col_to_name(int col, char *out, size_t outsz)
 	out[written] = '\0';
 }
 
-static void
-format_number_display(double number, char *buffer, size_t buffer_size)
-{
-	char raw_number[64];
-	const char *digits_cursor;
-	size_t integer_digit_count = 0;
-	size_t output_index = 0;
-	int is_negative = 0;
-	long long integer_value = (long long)number;
-
-	if (buffer_size == 0)
-		return;
-
-	if ((double)integer_value == number &&
-	    number < NUM_INT_LIMIT && number > -NUM_INT_LIMIT)
-		snprintf(raw_number, sizeof(raw_number), "%lld", integer_value);
-	else
-		snprintf(raw_number, sizeof(raw_number), "%.10g", number);
-
-	digits_cursor = raw_number;
-	if (*digits_cursor == '-') {
-		is_negative = 1;
-		digits_cursor++;
-	}
-
-	while (digits_cursor[integer_digit_count] >= '0' &&
-	       digits_cursor[integer_digit_count] <= '9')
-		integer_digit_count++;
-
-	if (is_negative && output_index + 1 < buffer_size)
-		buffer[output_index++] = '-';
-
-	for (size_t digit_index = 0; digit_index < integer_digit_count; digit_index++) {
-		if (digit_index > 0 &&
-		    ((integer_digit_count - digit_index) % 3) == 0) {
-			if (output_index + 1 < buffer_size)
-				buffer[output_index++] = ',';
-		}
-		if (output_index + 1 < buffer_size)
-			buffer[output_index++] = digits_cursor[digit_index];
-	}
-
-	for (const char *suffix = digits_cursor + integer_digit_count;
-	     *suffix != '\0'; suffix++) {
-		if (output_index + 1 < buffer_size)
-			buffer[output_index++] = *suffix;
-	}
-	buffer[output_index] = '\0';
-}
-
 const char *
 sheet_cell_display(const Cell *cell, char *buffer, size_t bufsize)
 {
-	if (!cell) {
-		if (bufsize)
-			buffer[0] = '\0';
-		return buffer;
-	}
-	switch (cell->value.type) {
-	case TYPE_EMPTY:
-		if (bufsize)
-			buffer[0] = '\0';
-		return buffer;
-	case TYPE_NUM:
-		format_number_display(cell->value.num, buffer, bufsize);
-		return buffer;
-	case TYPE_TEXT:
-		if (cell->value.text)
-			return cell->value.text;
-		return (cell->formula && cell->formula[0] != '\0') ? cell->formula : "";
-	case TYPE_ERR:
-		return cell->value.text ? cell->value.text : "#ERR!";
-	default:
-		if (bufsize)
-			buffer[0] = '\0';
-		return buffer;
-	}
+	return cell_display(cell, buffer, bufsize);
 }

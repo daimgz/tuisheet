@@ -27,14 +27,8 @@ typedef struct {
 			char *after_text;
 		} input;
 		struct {
-			unsigned char before_has;
-			unsigned char before_red;
-			unsigned char before_green;
-			unsigned char before_blue;
-			unsigned char after_has;
-			unsigned char after_red;
-			unsigned char after_green;
-			unsigned char after_blue;
+			CellStyle before;
+			CellStyle after;
 		} color;
 		struct {
 			int before_width;
@@ -55,14 +49,7 @@ typedef struct {
 
 typedef struct {
 	char *formula;
-	unsigned char has_bg;
-	unsigned char bg_red;
-	unsigned char bg_green;
-	unsigned char bg_blue;
-	unsigned char has_fg;
-	unsigned char fg_red;
-	unsigned char fg_green;
-	unsigned char fg_blue;
+	CellStyle style;
 } ClipboardCell;
 
 typedef struct {

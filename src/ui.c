@@ -235,27 +235,27 @@ record_set_bg(UI *ui, int row, int col, const Cell *before_cell,
               unsigned char blue)
 {
 	UndoAction action;
-	unsigned char before_has = before_cell ? before_cell->has_bg : 0;
-	unsigned char before_red = (before_cell && before_cell->has_bg) ? before_cell->bg_red : 0;
-	unsigned char before_green = (before_cell && before_cell->has_bg) ? before_cell->bg_green : 0;
-	unsigned char before_blue = (before_cell && before_cell->has_bg) ? before_cell->bg_blue : 0;
+	CellStyle before_style = cell_style(before_cell);
+	CellStyle after_style;
 
-	if (before_has == has_bg && (!has_bg || (before_red == red && before_green == green && before_blue == blue)))
+	if (before_style.has_bg == has_bg &&
+	    (!has_bg || (before_style.bg_red == red &&
+	                 before_style.bg_green == green &&
+	                 before_style.bg_blue == blue)))
 		return;
 	if (!ui->undo_grouping)
 		return;
 	memset(&action, 0, sizeof(action));
+	memset(&after_style, 0, sizeof(after_style));
+	after_style.has_bg = has_bg;
+	after_style.bg_red = red;
+	after_style.bg_green = green;
+	after_style.bg_blue = blue;
 	action.kind = UNDO_SET_BG;
 	action.row = row;
 	action.col = col;
-	action.data.color.before_has = before_has;
-	action.data.color.before_red = before_red;
-	action.data.color.before_green = before_green;
-	action.data.color.before_blue = before_blue;
-	action.data.color.after_has = has_bg;
-	action.data.color.after_red = red;
-	action.data.color.after_green = green;
-	action.data.color.after_blue = blue;
+	action.data.color.before = before_style;
+	action.data.color.after = after_style;
 	undo_group_push_action(&ui->undo_current, &action);
 }
 
@@ -265,27 +265,27 @@ record_set_fg(UI *ui, int row, int col, const Cell *before_cell,
               unsigned char blue)
 {
 	UndoAction action;
-	unsigned char before_has = before_cell ? before_cell->has_fg : 0;
-	unsigned char before_red = (before_cell && before_cell->has_fg) ? before_cell->fg_red : 0;
-	unsigned char before_green = (before_cell && before_cell->has_fg) ? before_cell->fg_green : 0;
-	unsigned char before_blue = (before_cell && before_cell->has_fg) ? before_cell->fg_blue : 0;
+	CellStyle before_style = cell_style(before_cell);
+	CellStyle after_style;
 
-	if (before_has == has_fg && (!has_fg || (before_red == red && before_green == green && before_blue == blue)))
+	if (before_style.has_fg == has_fg &&
+	    (!has_fg || (before_style.fg_red == red &&
+	                 before_style.fg_green == green &&
+	                 before_style.fg_blue == blue)))
 		return;
 	if (!ui->undo_grouping)
 		return;
 	memset(&action, 0, sizeof(action));
+	memset(&after_style, 0, sizeof(after_style));
+	after_style.has_fg = has_fg;
+	after_style.fg_red = red;
+	after_style.fg_green = green;
+	after_style.fg_blue = blue;
 	action.kind = UNDO_SET_FG;
 	action.row = row;
 	action.col = col;
-	action.data.color.before_has = before_has;
-	action.data.color.before_red = before_red;
-	action.data.color.before_green = before_green;
-	action.data.color.before_blue = before_blue;
-	action.data.color.after_has = has_fg;
-	action.data.color.after_red = red;
-	action.data.color.after_green = green;
-	action.data.color.after_blue = blue;
+	action.data.color.before = before_style;
+	action.data.color.after = after_style;
 	undo_group_push_action(&ui->undo_current, &action);
 }
 
@@ -315,25 +315,25 @@ apply_action(UI *ui, const UndoAction *action, int forward)
 		                forward ? action->data.input.after_text : action->data.input.before_text);
 		break;
 	case UNDO_SET_BG:
-		if ((forward ? action->data.color.after_has : action->data.color.before_has)) {
-			sheet_set_cell_bg(ui->sheet, action->row, action->col,
-			                  forward ? action->data.color.after_red : action->data.color.before_red,
-			                  forward ? action->data.color.after_green : action->data.color.before_green,
-			                  forward ? action->data.color.after_blue : action->data.color.before_blue);
+	case UNDO_SET_FG: {
+		CellStyle style = forward ? action->data.color.after
+		                          : action->data.color.before;
+
+		if (action->kind == UNDO_SET_BG) {
+			if (style.has_bg)
+				sheet_set_cell_bg(ui->sheet, action->row, action->col,
+				                  style.bg_red, style.bg_green, style.bg_blue);
+			else
+				sheet_clear_cell_bg(ui->sheet, action->row, action->col);
 		} else {
-			sheet_clear_cell_bg(ui->sheet, action->row, action->col);
+			if (style.has_fg)
+				sheet_set_cell_fg(ui->sheet, action->row, action->col,
+				                  style.fg_red, style.fg_green, style.fg_blue);
+			else
+				sheet_clear_cell_fg(ui->sheet, action->row, action->col);
 		}
 		break;
-	case UNDO_SET_FG:
-		if ((forward ? action->data.color.after_has : action->data.color.before_has)) {
-			sheet_set_cell_fg(ui->sheet, action->row, action->col,
-			                  forward ? action->data.color.after_red : action->data.color.before_red,
-			                  forward ? action->data.color.after_green : action->data.color.before_green,
-			                  forward ? action->data.color.after_blue : action->data.color.before_blue);
-		} else {
-			sheet_clear_cell_fg(ui->sheet, action->row, action->col);
-		}
-		break;
+	}
 	case UNDO_SET_COL_WIDTH:
 		sheet_set_col_width(ui->sheet, action->col,
 		                    forward ? action->data.width.after_width : action->data.width.before_width);
@@ -426,14 +426,7 @@ clipboard_capture_cell(ClipboardCell *dest, const Cell *src)
 		return;
 	if (src->formula)
 		dest->formula = estrdup(src->formula);
-	dest->has_bg = src->has_bg;
-	dest->bg_red = src->bg_red;
-	dest->bg_green = src->bg_green;
-	dest->bg_blue = src->bg_blue;
-	dest->has_fg = src->has_fg;
-	dest->fg_red = src->fg_red;
-	dest->fg_green = src->fg_green;
-	dest->fg_blue = src->fg_blue;
+	dest->style = cell_style(src);
 }
 
 static int
@@ -495,16 +488,20 @@ apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
 	sheet_set_input(ui->sheet, row, col, after_text ? after_text : "");
 
 	before = sheet_get_cell(ui->sheet, row, col);
-	record_set_bg(ui, row, col, before, src->has_bg, src->bg_red, src->bg_green, src->bg_blue);
-	if (src->has_bg)
-		sheet_set_cell_bg(ui->sheet, row, col, src->bg_red, src->bg_green, src->bg_blue);
+	record_set_bg(ui, row, col, before, src->style.has_bg,
+	              src->style.bg_red, src->style.bg_green, src->style.bg_blue);
+	if (src->style.has_bg)
+		sheet_set_cell_bg(ui->sheet, row, col,
+		                  src->style.bg_red, src->style.bg_green, src->style.bg_blue);
 	else
 		sheet_clear_cell_bg(ui->sheet, row, col);
 
 	before = sheet_get_cell(ui->sheet, row, col);
-	record_set_fg(ui, row, col, before, src->has_fg, src->fg_red, src->fg_green, src->fg_blue);
-	if (src->has_fg)
-		sheet_set_cell_fg(ui->sheet, row, col, src->fg_red, src->fg_green, src->fg_blue);
+	record_set_fg(ui, row, col, before, src->style.has_fg,
+	              src->style.fg_red, src->style.fg_green, src->style.fg_blue);
+	if (src->style.has_fg)
+		sheet_set_cell_fg(ui->sheet, row, col,
+		                  src->style.fg_red, src->style.fg_green, src->style.fg_blue);
 	else
 		sheet_clear_cell_fg(ui->sheet, row, col);
 }
