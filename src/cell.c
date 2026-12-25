@@ -7,6 +7,24 @@
 
 #define NUM_INT_LIMIT 1e15
 
+const char *
+err_code_text(ErrCode code)
+{
+	switch (code) {
+	case ERR_DIV0:
+		return "#DIV/0!";
+	case ERR_VALUE:
+		return "#VALUE!";
+	case ERR_NUM:
+		return "#NUM!";
+	case ERR_CYCLE:
+		return "#CYCLE!";
+	case ERR_GENERIC:
+	default:
+		return "#ERR!";
+	}
+}
+
 void
 value_init(Value *value)
 {
@@ -14,6 +32,7 @@ value_init(Value *value)
 	value->num = 0.0;
 	value->text = NULL;
 	value->text_owned = 0;
+	value->error = ERR_NONE;
 }
 
 void
@@ -25,6 +44,7 @@ value_free(Value *value)
 	value->text_owned = 0;
 	value->type = TYPE_EMPTY;
 	value->num = 0.0;
+	value->error = ERR_NONE;
 }
 
 Cell *
@@ -89,14 +109,13 @@ cell_set_shared_text(Cell *cell)
 }
 
 void
-cell_set_error(Cell *cell, const char *text)
+cell_set_error(Cell *cell, ErrCode code)
 {
 	if (!cell)
 		return;
 	value_free(&cell->value);
 	cell->value.type = TYPE_ERR;
-	cell->value.text = estrdup(text ? text : "#ERR!");
-	cell->value.text_owned = 1;
+	cell->value.error = code;
 }
 
 CellStyle
@@ -267,7 +286,7 @@ cell_display(const Cell *cell, char *buffer, size_t bufsize)
 			return cell->value.text;
 		return (cell->formula && cell->formula[0] != '\0') ? cell->formula : "";
 	case TYPE_ERR:
-		return cell->value.text ? cell->value.text : "#ERR!";
+		return err_code_text(cell->value.error);
 	default:
 		if (bufsize)
 			buffer[0] = '\0';

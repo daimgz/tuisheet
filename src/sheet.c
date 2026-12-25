@@ -272,7 +272,8 @@ eval_cell(Sheet *sheet, Cell *cell)
 	if (!cell)
 		return;
 	if (cell->visiting) {
-		cell_set_error(cell, "#CYCLE!");
+		cell_set_error(cell, ERR_CYCLE);
+		cell->dirty = 0;
 		return;
 	}
 	if (!cell->dirty)
@@ -284,6 +285,11 @@ eval_cell(Sheet *sheet, Cell *cell)
 			eval_cell(sheet, cell->sources[index]);
 	}
 
+	if (cell->value.type == TYPE_ERR && cell->value.error == ERR_CYCLE) {
+		cell->dirty = 0;
+		cell->visiting = 0;
+		return;
+	}
 	cell_reset_value(cell);
 
 	if (!cell->formula || cell->formula[0] == '\0') {
@@ -315,6 +321,9 @@ eval_cell(Sheet *sheet, Cell *cell)
 static void
 eval_dirty_targets(Sheet *sheet, Cell *cell)
 {
+	if (!cell || cell->propagating)
+		return;
+	cell->propagating = 1;
 	for (int index = 0; index < cell->target_count; index++) {
 		Cell *target_cell = cell->targets[index];
 
@@ -322,6 +331,7 @@ eval_dirty_targets(Sheet *sheet, Cell *cell)
 			eval_cell(sheet, target_cell);
 		eval_dirty_targets(sheet, target_cell);
 	}
+	cell->propagating = 0;
 }
 
 Cell *

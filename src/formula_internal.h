@@ -6,18 +6,13 @@
 
 #include <stddef.h>
 
-extern const char *ERR_GENERIC;
-extern const char *ERR_DIV0;
-extern const char *ERR_VALUE;
-extern const char *ERR_NUM;
-
 typedef struct {
 	Sheet *sheet;
 	const char *cursor;
 	RefList *refs;
 	int skip;
 	int error;
-	const char *errstr;
+	ErrCode errcode;
 } Parser;
 
 typedef struct {
@@ -30,7 +25,7 @@ void expr_value_free(ExprValue *value);
 int text_to_number(const char *text, double *out);
 double expr_to_number(Parser *parser, ExprValue *value);
 void skip_whitespace(Parser *parser);
-void set_err(Parser *parser, const char *message);
+void set_err(Parser *parser, ErrCode code);
 ExprValue parse_comparison(Parser *parser);
 int parse_fixed_args(Parser *parser, const char *after_name,
                      double *out_args, int min_args, int max_args);

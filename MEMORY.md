@@ -45,7 +45,14 @@ Este documento registra mejoras posibles sin afirmar que todas sean prioridad in
 
 - Riesgo: texto simple puede existir en `formula` y en `TYPE_TEXT.text`.
 - Mejora: reutilizar el raw text o representar texto calculado sin otra asignación cuando sea un literal simple.
-- Estado: implementado (`Value.text` puede ser NULL como alias compartido; `text_owned` distingue alias, textos propios y errores).
+- Estado: implementado (`Value.text` es solo texto; puede ser NULL como alias compartido de `formula`, y `text_owned` distingue alias de texto propio).
+
+## 7b. Errores sin asignación y propagación por código
+
+- Riesgo: cada `TYPE_ERR` duplicaba su mensaje con `estrdup()`, incluso en cadenas de celdas que propagan el mismo error.
+- Mejora: `Value.error` guarda un `ErrCode` y `err_code_text()` devuelve mensajes estáticos; `Parser.errcode` propaga el código sin depender de la vida del texto de la celda fuente.
+- Estado: implementado. Se corrigieron además dos bugs de ciclo detectados al probarlo: `eval_dirty_targets()` ahora tiene guard `propagating` y `eval_cell()` conserva `#CYCLE!` en vez de sobreescribirlo.
+- Pendiente relacionado: compartir texto calculado entre celdas (pool de strings inmutables con refcount) requeriría cambiar la propiedad de `ExprValue`; solo conviene si se mide mucho texto repetido.
 
 ## 8. Estilos compactos
 

@@ -47,12 +47,6 @@
 #define COLNAME_BUF_SIZE 16
 #define MAX_FIXED_ARGS  8
 
-/* Códigos de error devueltos como texto dentro de Value (TYPE_ERR). */
-const char *ERR_GENERIC = "#ERR!";
-const char *ERR_DIV0    = "#DIV/0!";
-const char *ERR_VALUE   = "#VALUE!";
-const char *ERR_NUM     = "#NUM!";
-
 /* Inicializa una lista de referencias vacía.
  * Se usa antes de pasar refs a formula_eval() o antes de acumular referencias. */
 void
@@ -418,12 +412,12 @@ skip_whitespace(Parser *parser)
  * Los errores posteriores se ignoran para conservar la causa original.
  * En modo skip (rama descartada de IF) no se registran errores. */
 void
-set_err(Parser *parser, const char *message)
+set_err(Parser *parser, ErrCode code)
 {
 	if (parser->skip || parser->error)
 		return;
 	parser->error = 1;
-	parser->errstr = message;
+	parser->errcode = code;
 }
 
 /* Parsea un número decimal usando strtod().
@@ -498,7 +492,7 @@ cell_numeric_value(Parser *parser, int row, int col)
 	if (cell->value.type == TYPE_NUM)
 		return cell->value.num;
 	if (cell->value.type == TYPE_ERR) {
-		set_err(parser, cell->value.text ? cell->value.text : ERR_GENERIC);
+		set_err(parser, cell->value.error);
 		return 0;
 	}
 	if (cell->value.type == TYPE_TEXT) {
@@ -529,7 +523,7 @@ cell_value(Parser *parser, int row, int col)
 	if (cell->value.type == TYPE_NUM)
 		return expr_num(cell->value.num);
 	if (cell->value.type == TYPE_ERR) {
-		set_err(parser, cell->value.text ? cell->value.text : ERR_GENERIC);
+		set_err(parser, cell->value.error);
 		return expr_num(0);
 	}
 	if (cell->value.type == TYPE_TEXT) {
@@ -869,6 +863,7 @@ formula_eval(Sheet *sheet, const char *expr, Value *out, RefList *refs)
 	out->num = 0;
 	out->text = NULL;
 	out->text_owned = 0;
+	out->error = ERR_NONE;
 	if (!expr)
 		return;
 
@@ -877,7 +872,7 @@ formula_eval(Sheet *sheet, const char *expr, Value *out, RefList *refs)
 	parser.refs = refs;
 	parser.skip = 0;
 	parser.error = 0;
-	parser.errstr = NULL;
+	parser.errcode = ERR_NONE;
 	skip_whitespace(&parser);
 	if (*parser.cursor == '\0')
 		return;
@@ -891,9 +886,7 @@ formula_eval(Sheet *sheet, const char *expr, Value *out, RefList *refs)
 	if (parser.error) {
 		expr_value_free(&value);
 		out->type = TYPE_ERR;
-		out->text = estrdup(parser.errstr ? parser.errstr : ERR_GENERIC);
-		out->text_owned = 1;
-		out->num = 0;
+		out->error = parser.errcode ? parser.errcode : ERR_GENERIC;
 		return;
 	}
 	if (value.text) {
@@ -905,8 +898,7 @@ formula_eval(Sheet *sheet, const char *expr, Value *out, RefList *refs)
 	}
 	if (!isfinite(value.num)) {
 		out->type = TYPE_ERR;
-		out->text = estrdup(ERR_NUM);
-		out->text_owned = 1;
+		out->error = ERR_NUM;
 		return;
 	}
 	out->type = TYPE_NUM;

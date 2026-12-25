@@ -10,12 +10,24 @@ typedef enum {
 	TYPE_ERR
 } ValType;
 
+typedef enum {
+	ERR_NONE = 0,
+	ERR_GENERIC, /* #ERR! */
+	ERR_DIV0,    /* #DIV/0! */
+	ERR_VALUE,   /* #VALUE! */
+	ERR_NUM,     /* #NUM! */
+	ERR_CYCLE    /* #CYCLE! */
+} ErrCode;
+
 typedef struct {
 	ValType type;
 	double num;
-	char *text; /* TYPE_TEXT/TYPE_ERR text; may be NULL for shared formula text */
+	char *text; /* TYPE_TEXT only; may be NULL for shared formula text */
 	unsigned char text_owned;
+	ErrCode error; /* TYPE_ERR code; no heap allocation */
 } Value;
+
+const char *err_code_text(ErrCode code);
 
 typedef struct {
 	unsigned char has_bg;
@@ -44,6 +56,7 @@ struct Cell {
 	int target_cap;
 	unsigned char dirty;
 	unsigned char visiting;
+	unsigned char propagating;
 	Cell *next;
 };
 
@@ -57,7 +70,7 @@ const char *cell_display(const Cell *cell, char *buffer, size_t bufsize);
 void cell_reset_value(Cell *cell);
 void cell_set_num(Cell *cell, double number);
 void cell_set_shared_text(Cell *cell);
-void cell_set_error(Cell *cell, const char *text);
+void cell_set_error(Cell *cell, ErrCode code);
 
 CellStyle cell_style(const Cell *cell);
 unsigned char cell_has_bg(const Cell *cell);

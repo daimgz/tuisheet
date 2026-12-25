@@ -52,6 +52,27 @@ check_style(const Cell *cell, int has_bg, int red, int green, int blue,
 	printf("OK   %-32s\n", label);
 }
 
+static void
+check_error(const Sheet *sheet, int row, int col, ErrCode expect,
+            const char *label)
+{
+	char buffer[128];
+	Cell *cell = sheet_get_cell((Sheet *)sheet, row, col);
+	const char *got = sheet_cell_display(cell, buffer, sizeof(buffer));
+	const char *want = err_code_text(expect);
+
+	if (!cell || cell->value.type != TYPE_ERR || cell->value.error != expect ||
+	    cell->value.text != NULL || cell->value.text_owned != 0 ||
+	    !got || strcmp(got, want) != 0) {
+		printf("FAIL %-32s expected=[%s] got=[%s] code=%d\n",
+		       label, want, got ? got : "(null)",
+		       cell ? (int)cell->value.error : -1);
+		failures++;
+	} else {
+		printf("OK   %-32s [%s]\n", label, got);
+	}
+}
+
 int
 main(void)
 {
@@ -90,6 +111,25 @@ main(void)
 	check_display(&sheet, 2, 0, "7", "empty reference recalculates");
 	sheet_set_input(&sheet, 0, 0, "10");
 	check_display(&sheet, 2, 0, "10", "empty reference recalculates again");
+
+	sheet_set_input(&sheet, 5, 0, "=1/0");
+	check_error(&sheet, 5, 0, ERR_DIV0, "division by zero no alloc");
+	sheet_set_input(&sheet, 5, 1, "=A6");
+	check_error(&sheet, 5, 1, ERR_DIV0, "error code propagates");
+	sheet_set_input(&sheet, 5, 2, "=MIN()");
+	check_error(&sheet, 5, 2, ERR_NUM, "empty aggregate no alloc");
+	sheet_set_input(&sheet, 5, 3, "txt");
+	sheet_set_input(&sheet, 6, 3, "=SUM(D6)");
+	check_error(&sheet, 6, 3, ERR_VALUE, "text in range no alloc");
+	sheet_set_input(&sheet, 6, 4, "=D7");
+	check_error(&sheet, 6, 4, ERR_VALUE, "value error propagates");
+	sheet_set_input(&sheet, 7, 0, "=A8");
+	sheet_set_input(&sheet, 7, 1, "=A8");
+	check_error(&sheet, 7, 1, ERR_CYCLE, "cycle error no alloc");
+	sheet_set_input(&sheet, 8, 0, "=B9");
+	sheet_set_input(&sheet, 8, 1, "=A9");
+	check_error(&sheet, 8, 0, ERR_CYCLE, "two-cell cycle A9");
+	check_error(&sheet, 8, 1, ERR_CYCLE, "two-cell cycle B9");
 
 	if (sheet_save(&sheet, TEST_PATH) != 0) {
 		printf("FAIL save sheet\n");
