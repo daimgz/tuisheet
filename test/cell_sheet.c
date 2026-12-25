@@ -13,7 +13,7 @@ check_display(const Sheet *sheet, int row, int col, const char *expect,
               const char *label)
 {
 	char buffer[128];
-	const char *got = sheet_cell_display(sheet_get_cell((Sheet *)sheet, row, col),
+	const char *got = cell_display(sheet_get_cell((Sheet *)sheet, row, col),
 	                                     buffer, sizeof(buffer));
 
 	if (!got || strcmp(got, expect) != 0) {
@@ -58,7 +58,7 @@ check_error(const Sheet *sheet, int row, int col, ErrCode expect,
 {
 	char buffer[128];
 	Cell *cell = sheet_get_cell((Sheet *)sheet, row, col);
-	const char *got = sheet_cell_display(cell, buffer, sizeof(buffer));
+	const char *got = cell_display(cell, buffer, sizeof(buffer));
 	const char *want = err_code_text(expect);
 
 	if (!cell || cell->value.type != TYPE_ERR || cell->value.error != expect ||
@@ -130,6 +130,13 @@ main(void)
 	sheet_set_input(&sheet, 8, 1, "=A9");
 	check_error(&sheet, 8, 0, ERR_CYCLE, "two-cell cycle A9");
 	check_error(&sheet, 8, 1, ERR_CYCLE, "two-cell cycle B9");
+	sheet_set_input(&sheet, 9, 0, "3");
+	sheet_set_input(&sheet, 9, 1, "=A10+A10");
+	check_display(&sheet, 9, 1, "6", "repeated ref evaluates");
+	sheet_set_input(&sheet, 9, 0, "5");
+	check_display(&sheet, 9, 1, "10", "repeated ref recalculates");
+	sheet_set_input(&sheet, 9, 0, "");
+	check_display(&sheet, 9, 1, "0", "repeated ref empty source");
 
 	if (sheet_save(&sheet, TEST_PATH) != 0) {
 		printf("FAIL save sheet\n");

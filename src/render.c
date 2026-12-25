@@ -248,10 +248,10 @@ render_grid(UI *ui, int view_rows, int view_cols,
 			                  sheet_col == ui->cur_col);
 			int is_editing_cell = (is_current &&
 			                       ui->mode == MODE_INSERT);
-			const char *cell_display = is_editing_cell ? ui->editbuf :
-			                          sheet_cell_display(cell,
-			                                             display_buffer,
-			                                             sizeof(display_buffer));
+			const char *shown_text = is_editing_cell ? ui->editbuf :
+			                         cell_display(cell,
+			                                      display_buffer,
+			                                      sizeof(display_buffer));
 			int is_point = (ui->mode == MODE_INSERT &&
 			                ui->point_mode &&
 			                sheet_row == ui->point_row &&
@@ -272,7 +272,7 @@ render_grid(UI *ui, int view_rows, int view_cols,
 
 			snprintf(cell_text, sizeof(cell_text), "%-*.*s",
 			         col_width, col_width - 1,
-			         cell_display ? cell_display : "");
+			         shown_text ? shown_text : "");
 
 			if (is_active_in_range)
 				term_printf("\x1b[104;30m");
@@ -374,7 +374,7 @@ render_ui(UI *ui)
 	snprintf(cell_name, sizeof(cell_name), "%s%d", column_name,
 	         ui->cur_row + 1);
 	current_cell = sheet_get_cell(ui->sheet, ui->cur_row, ui->cur_col);
-	display_text = sheet_cell_display(current_cell, value_buffer,
+	display_text = cell_display(current_cell, value_buffer,
 	                                  sizeof(value_buffer));
 	content = (current_cell && current_cell->formula &&
 	           current_cell->formula[0]) ? current_cell->formula :

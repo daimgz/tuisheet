@@ -18,7 +18,6 @@ typedef struct {
 void reflist_init(RefList *reflist);
 void reflist_push(RefList *reflist, int row, int col);
 void reflist_free(RefList *reflist);
-void reflist_unique(RefList *reflist);
 
 /* Evaluate an expression without the leading '='. Always leaves out ready
  * to use; errors are represented as TYPE_ERR. If refs is not NULL, it receives

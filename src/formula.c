@@ -85,31 +85,6 @@ reflist_free(RefList *reflist)
 	reflist->count = reflist->cap = 0;
 }
 
-/* Elimina referencias duplicadas conservando el primer orden de aparición.
- * Se usa en sheet_set_input() antes de registrar dependencias, para no crear
- * sources/targets repetidos cuando una fórmula menciona la misma celda más
- * de una vez (por ejemplo "=A1+A1"). */
-void
-reflist_unique(RefList *reflist)
-{
-	int write_index = 0;
-
-	for (int read_index = 0; read_index < reflist->count; read_index++) {
-		int duplicate = 0;
-
-		for (int seen_index = 0; seen_index < write_index; seen_index++) {
-			if (reflist->refs[seen_index].row == reflist->refs[read_index].row &&
-			    reflist->refs[seen_index].col == reflist->refs[read_index].col) {
-				duplicate = 1;
-				break;
-			}
-		}
-		if (!duplicate)
-			reflist->refs[write_index++] = reflist->refs[read_index];
-	}
-	reflist->count = write_index;
-}
-
 /* Parsea una referencia de celda estilo hoja de cálculo: A1, B2, $A$1, $A1, A$1.
  *
  * - text: puntero al inicio de la posible referencia.

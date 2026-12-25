@@ -709,7 +709,7 @@ cell_matches_search(const Cell *cell, const char *needle)
 		return 0;
 	if (cell->formula && strstr(cell->formula, needle))
 		return 1;
-	text = sheet_cell_display(cell, display, sizeof(display));
+	text = cell_display(cell, display, sizeof(display));
 	return (text && strstr(text, needle) != NULL);
 }
 

@@ -19,10 +19,8 @@ void sheet_free(Sheet *sheet);
 Cell *sheet_get_cell(Sheet *sheet, int row, int col);
 Cell *sheet_set_input(Sheet *sheet, int row, int col, const char *input);
 void sheet_ensure_size(Sheet *sheet, int row, int col);
-const char *sheet_cell_display(const Cell *cell, char *buffer, size_t bufsize);
 
 void col_to_name(int col, char *out, size_t outsz); /* 0 -> A */
-void sheet_value_free(Value *value);
 int sheet_get_col_width(const Sheet *sheet, int col);
 void sheet_set_col_width(Sheet *sheet, int col, int width);
 void sheet_set_cell_bg(Sheet *sheet, int row, int col, unsigned char red, unsigned char green, unsigned char blue);

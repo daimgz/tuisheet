@@ -21,12 +21,6 @@ hash_rc(int row, int col)
 	return hash;
 }
 
-void
-sheet_value_free(Value *value)
-{
-	value_free(value);
-}
-
 static void sheet_remove_empty_cell(Sheet *sheet, Cell *cell);
 
 void
@@ -356,7 +350,6 @@ sheet_set_input(Sheet *sheet, int row, int col, const char *input)
 		value_init(&tmp);
 		formula_eval(sheet, cell->formula + 1, &tmp, &refs);
 		value_free(&tmp);
-		reflist_unique(&refs);
 		set_sources(sheet, cell, &refs);
 		reflist_free(&refs);
 	}
@@ -386,10 +379,4 @@ col_to_name(int col, char *out, size_t outsz)
 	while (count > 0 && written + 1 < outsz)
 		out[written++] = tmp[--count];
 	out[written] = '\0';
-}
-
-const char *
-sheet_cell_display(const Cell *cell, char *buffer, size_t bufsize)
-{
-	return cell_display(cell, buffer, bufsize);
 }
