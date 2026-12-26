@@ -1700,7 +1700,7 @@ command_target_range(UI *ui, char *argv[], int argc,
 			return argc - 1;
 		}
 	}
-	selection_bounds(ui, ui->mode == MODE_VISUAL,
+	selection_bounds(ui, ui->command_return_mode == MODE_VISUAL,
 	                 row0, col0, row1, col1);
 	return argc;
 }
