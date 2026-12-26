@@ -1859,6 +1859,29 @@ move_cur(UI *ui, int delta_row, int delta_col)
 }
 
 static int
+page_row_delta(UI *ui)
+{
+	int rows = grid_data_rows(ui);
+	return rows > 1 ? rows - 1 : 1;
+}
+
+static void
+move_page(UI *ui, int direction)
+{
+	int delta = page_row_delta(ui);
+	int target = ui->cur_row + direction * delta;
+
+	target = MIN(MAX(target, 0), MAX_ROW);
+	while (target != ui->cur_row && sheet_is_row_hidden(ui->sheet, target)) {
+		int next = target + (direction > 0 ? 1 : -1);
+		if (next < 0 || next > MAX_ROW)
+			break;
+		target = next;
+	}
+	ui->cur_row = target;
+}
+
+static int
 handle_shift_arrow(UI *ui, Key *key)
 {
 	switch (key->type) {
@@ -1906,6 +1929,20 @@ handle_movement_key(UI *ui, Key *key)
 		return 1;
 	case KEY_ENTER:
 		move_cur(ui, 1, 0);
+		return 1;
+	case KEY_PAGE_UP:
+		move_page(ui, -1);
+		return 1;
+	case KEY_PAGE_DOWN:
+		move_page(ui, 1);
+		return 1;
+	case KEY_SHIFT_PAGE_UP:
+		begin_selection(ui);
+		move_page(ui, -1);
+		return 1;
+	case KEY_SHIFT_PAGE_DOWN:
+		begin_selection(ui);
+		move_page(ui, 1);
 		return 1;
 	case KEY_HOME:
 		ui->cur_col = 0;
@@ -2091,6 +2128,24 @@ handle_rapid_key(UI *ui, Key *key)
 	    key->type == KEY_SHIFT_LEFT || key->type == KEY_SHIFT_RIGHT) {
 		enter_visual(ui);
 		handle_shift_arrow(ui, key);
+		return;
+	}
+	if (key->type == KEY_PAGE_UP) {
+		move_page(ui, -1);
+		return;
+	}
+	if (key->type == KEY_PAGE_DOWN) {
+		move_page(ui, 1);
+		return;
+	}
+	if (key->type == KEY_SHIFT_PAGE_UP) {
+		enter_visual(ui);
+		move_page(ui, -1);
+		return;
+	}
+	if (key->type == KEY_SHIFT_PAGE_DOWN) {
+		enter_visual(ui);
+		move_page(ui, 1);
 		return;
 	}
 	if (key->type == KEY_ENTER) {
@@ -2382,6 +2437,28 @@ handle_search_key(UI *ui, Key *key)
 static void
 handle_insert_edit_key(UI *ui, Key *key)
 {
+	if (ui->point_mode &&
+	    (key->type == KEY_PAGE_UP || key->type == KEY_PAGE_DOWN ||
+	     key->type == KEY_SHIFT_PAGE_UP || key->type == KEY_SHIFT_PAGE_DOWN)) {
+		int delta = page_row_delta(ui);
+		int direction = (key->type == KEY_PAGE_UP || key->type == KEY_SHIFT_PAGE_UP) ? -1 : 1;
+		ui->point_row = MIN(MAX(ui->point_row + direction * delta, 0), MAX_ROW);
+		while (sheet_is_row_hidden(ui->sheet, ui->point_row)) {
+			int next = ui->point_row + (direction > 0 ? 1 : -1);
+			if (next < 0 || next > MAX_ROW)
+				break;
+			ui->point_row = next;
+		}
+		if (key->type == KEY_SHIFT_PAGE_UP || key->type == KEY_SHIFT_PAGE_DOWN)
+			ui->point_range = 1;
+		else {
+			ui->point_range = 0;
+			ui->point_anchor_row = ui->point_row;
+			ui->point_anchor_col = ui->point_col;
+		}
+		edit_update_ref_pick(ui);
+		return;
+	}
 	if (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG) {
 		int row, col;
 		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {

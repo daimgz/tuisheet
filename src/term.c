@@ -328,6 +328,8 @@ term_read_key(Key *key)
 			case '1': /* Home ~ / CSI 1;2X (shift+arrow) */
 			case '3': /* Delete ~ */
 			case '4': /* End ~ */
+			case '5': /* Page Up ~ */
+			case '6': /* Page Down ~ */
 			{
 				unsigned char fourth;
 
@@ -338,10 +340,12 @@ term_read_key(Key *key)
 				}
 				if (fourth == '~') {
 					key->type = (third == '1') ? KEY_HOME :
-					          (third == '3') ? KEY_DELETE : KEY_END;
+					          (third == '3') ? KEY_DELETE :
+					          (third == '4') ? KEY_END :
+					          (third == '5') ? KEY_PAGE_UP : KEY_PAGE_DOWN;
 					return 0;
 				}
-				if (third == '1' && fourth == ';') {
+				if (fourth == ';') {
 					unsigned char modifier = 0;
 					unsigned char direction = 0;
 
@@ -352,7 +356,12 @@ term_read_key(Key *key)
 						case 'B': key->type = KEY_SHIFT_DOWN; return 0;
 						case 'C': key->type = KEY_SHIFT_RIGHT; return 0;
 						case 'D': key->type = KEY_SHIFT_LEFT; return 0;
-						default: break;
+						default:
+							if (direction == '~')
+								key->type = (third == '5') ? KEY_SHIFT_PAGE_UP : KEY_SHIFT_PAGE_DOWN;
+							else
+								key->type = KEY_NONE;
+							return 0;
 						}
 					}
 					/* Unknown/partial CSI 1;... sequence: ignore safely. */
