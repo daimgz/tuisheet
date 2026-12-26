@@ -164,6 +164,33 @@ parse_cell_ref(const char *text, const char **end, int *row_out, int *col_out)
 	return parse_cell_ref_parts(text, end, row_out, col_out, &col_abs, &row_abs);
 }
 
+int
+parse_range(const char *text, int *row0, int *col0, int *row1, int *col1)
+{
+	const char *cursor = text;
+	const char *end = NULL;
+	int start_row;
+	int start_col;
+	int end_row;
+	int end_col;
+
+	if (parse_cell_ref(cursor, &end, &start_row, &start_col) != 0)
+		return -1;
+	if (!end || *end != ':')
+		return -1;
+	cursor = end + 1;
+	if (parse_cell_ref(cursor, &end, &end_row, &end_col) != 0)
+		return -1;
+	if (!end || *end != '\0')
+		return -1;
+
+	*row0 = start_row < end_row ? start_row : end_row;
+	*row1 = start_row < end_row ? end_row : start_row;
+	*col0 = start_col < end_col ? start_col : end_col;
+	*col1 = start_col < end_col ? end_col : start_col;
+	return 0;
+}
+
 static void
 append_str(char *dst, size_t dst_size, size_t *pos, const char *src, size_t len)
 {

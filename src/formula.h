@@ -26,6 +26,8 @@ void formula_eval(Sheet *sheet, const char *expr, Value *out, RefList *refs);
 
 /* Parse A1 or $B$2. Returns 0 on success. */
 int parse_cell_ref(const char *text, const char **end, int *row_out, int *col_out);
+/* Parse A1:B2 range. Returns 0 on success and normalizes to min/max corners. */
+int parse_range(const char *text, int *row0, int *col0, int *row1, int *col1);
 /* Rewrites formula refs by delta (for copy/paste). Respects $ absolutes. */
 void formula_shift_refs(const char *src, char *dst, size_t dst_size, int row_delta, int col_delta);
 /* Remaps refs pointing inside [src_row0..src_row1]x[src_col0..src_col1] to destination starting at (dst_row0,dst_col0). Used for cut/move. */

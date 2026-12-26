@@ -111,17 +111,19 @@ clear_status(UI *ui)
 	ui->status[0] = '\0';
 }
 
-static void
+static int
 save_sheet(UI *ui)
 {
 	if (!ui->file_path || ui->file_path[0] == '\0') {
 		set_status(ui, "error: no file name");
-		return;
+		return -1;
 	}
-	if (sheet_save(ui->sheet, ui->file_path) == 0)
+	if (sheet_save(ui->sheet, ui->file_path) == 0) {
 		set_status(ui, "saved");
-	else
-		set_status(ui, strerror(errno));
+		return 0;
+	}
+	set_status(ui, strerror(errno));
+	return -1;
 }
 
 static void
@@ -1100,50 +1102,86 @@ clear_fg_from_selection(UI *ui)
 	undo_commit(ui);
 }
 
+static int
+command_split(char *line, char *argv[], int max_args)
+{
+	int argc = 0;
+	char *cursor = line;
+
+	while (*cursor != '\0') {
+		while (*cursor == ' ' || *cursor == '\t')
+			cursor++;
+		if (*cursor == '\0')
+			break;
+		if (argc >= max_args)
+			return argc + 1;
+		argv[argc++] = cursor;
+		while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t')
+			cursor++;
+		if (*cursor == '\0')
+			break;
+		*cursor++ = '\0';
+	}
+	return argc;
+}
+
+static void
+select_range(UI *ui, int row0, int col0, int row1, int col1)
+{
+	ui->anchor_row = row0;
+	ui->anchor_col = col0;
+	ui->cur_row = row1;
+	ui->cur_col = col1;
+	ui->command_return_mode = MODE_VISUAL;
+}
+
 static void
 execute_command(UI *ui)
 {
-	char command_name[16];
-	char argument[32];
-	char extra[2];
-	int matched;
+	char line[sizeof(ui->commandbuf)];
+	char *argv[4];
+	int argc;
 
 	command_history_add(ui, ui->commandbuf);
-	matched = sscanf(ui->commandbuf, "%15s %31s %1s", command_name, argument, extra);
-	if (matched >= 1 && strcmp(command_name, "bg") == 0) {
+	snprintf(line, sizeof(line), "%s", ui->commandbuf);
+	argc = command_split(line, argv, 4);
+
+	if (argc == 0) {
+		set_status(ui, "");
+	} else if (strcmp(argv[0], "bg") == 0) {
 		unsigned char red;
 		unsigned char green;
 		unsigned char blue;
 
-		if (matched == 2 && strcmp(argument, "none") == 0) {
+		if (argc == 2 && strcmp(argv[1], "none") == 0) {
 			clear_bg_from_selection(ui);
 			set_status(ui, "");
-		} else if (matched == 2 && parse_hex_color(argument, &red, &green, &blue) == 0) {
+		} else if (argc == 2 && parse_hex_color(argv[1], &red, &green, &blue) == 0) {
 			apply_bg_to_selection(ui, red, green, blue);
 			set_status(ui, "");
 		} else {
 			set_status(ui, "error: use :bg #rgb, #rrggbb, or none");
 		}
-	} else if (matched >= 1 && strcmp(command_name, "fg") == 0) {
+	} else if (strcmp(argv[0], "fg") == 0) {
 		unsigned char red;
 		unsigned char green;
 		unsigned char blue;
 
-		if (matched == 2 && strcmp(argument, "none") == 0) {
+		if (argc == 2 && strcmp(argv[1], "none") == 0) {
 			clear_fg_from_selection(ui);
 			set_status(ui, "");
-		} else if (matched == 2 && parse_hex_color(argument, &red, &green, &blue) == 0) {
+		} else if (argc == 2 && parse_hex_color(argv[1], &red, &green, &blue) == 0) {
 			apply_fg_to_selection(ui, red, green, blue);
 			set_status(ui, "");
 		} else {
 			set_status(ui, "error: use :fg #rgb, #rrggbb, or none");
 		}
-	} else if (matched >= 1 && strcmp(command_name, "goto") == 0) {
+	} else if (strcmp(argv[0], "goto") == 0) {
 		const char *end = NULL;
 		int row;
 		int col;
 
-		if (matched == 2 && parse_cell_ref(argument, &end, &row, &col) == 0 &&
+		if (argc == 2 && parse_cell_ref(argv[1], &end, &row, &col) == 0 &&
 		    end && *end == '\0') {
 			ui->cur_row = row;
 			ui->cur_col = col;
@@ -1151,7 +1189,35 @@ execute_command(UI *ui)
 		} else {
 			set_status(ui, "error: use :goto A1");
 		}
-	} else if (ui->commandbuf[0] != '\0') {
+	} else if (strcmp(argv[0], "select") == 0) {
+		int row0, col0, row1, col1;
+
+		if (argc == 2 && parse_range(argv[1], &row0, &col0, &row1, &col1) == 0) {
+			select_range(ui, row0, col0, row1, col1);
+			set_status(ui, "");
+		} else {
+			set_status(ui, "error: use :select A1:B2");
+		}
+	} else if (strcmp(argv[0], "w") == 0) {
+		if (argc != 1) {
+			set_status(ui, "error: use :w");
+		} else {
+			save_sheet(ui);
+		}
+	} else if (strcmp(argv[0], "q") == 0) {
+		if (argc != 1) {
+			set_status(ui, "error: use :q");
+		} else {
+			ui->running = 0;
+			clear_status(ui);
+		}
+	} else if (strcmp(argv[0], "wq") == 0) {
+		if (argc != 1) {
+			set_status(ui, "error: use :wq");
+		} else if (save_sheet(ui) == 0) {
+			ui->running = 0;
+		}
+	} else {
 		set_status(ui, "error: unknown command");
 	}
 
