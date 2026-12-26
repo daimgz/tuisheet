@@ -63,8 +63,9 @@ If the text is too long, it scrolls to keep the cursor visible.
 
 Compact binary format (`.tsheet`), versioned, little-endian, sparse (only non-empty cells). Legacy `.tsh` files remain load-compatible:
 
-- Header: magic `TSH1` (4 bytes) + version `3` (1 byte)
+- Header: magic `TSH1` (4 bytes) + version `4` (1 byte)
 - Column widths: `u16 count`, then `count` records of (`u8 col`, `u8 width`) for non-default columns
+- Hidden state: `u16 hidden-row count`, `u16 hidden-col count`, then hidden row indices (`u16`) and hidden column indices (`u8`)
 - Cells (repeated): `u16 row`, `u8 col`, `u8 flags`, `u16 len`, optional bg `rgb` (3 bytes), optional fg `rgb` (3 bytes), `len` bytes of raw cell input
 
 Version 1/2 files are still loaded.

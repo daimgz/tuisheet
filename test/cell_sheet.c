@@ -125,6 +125,9 @@ main(void)
 	sheet_set_col_hidden(&sheet, -1, 1);
 	sheet_set_col_hidden(&sheet, MAX_COL + 1, 1);
 
+	sheet_set_row_hidden(&sheet, 3, 1);
+	sheet_set_col_hidden(&sheet, 4, 1);
+
 	sheet_set_input(&sheet, 0, 0, "hola");
 	cell = sheet_get_cell(&sheet, 0, 0);
 	if (!cell || cell->value.type != TYPE_TEXT || cell->value.text != NULL ||
@@ -199,6 +202,12 @@ main(void)
 			check_style(sheet_get_cell(&loaded, 1, 0),
 			            1, 10, 20, 30, 1, 40, 50, 60,
 			            "loaded cell style");
+			if (!sheet_is_row_hidden(&loaded, 3) || !sheet_is_col_hidden(&loaded, 4)) {
+				printf("FAIL loaded hidden rows and columns\n");
+				failures++;
+			} else {
+				printf("OK   loaded hidden rows and columns\n");
+			}
 		}
 		sheet_free(&loaded);
 	}

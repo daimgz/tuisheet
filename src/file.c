@@ -10,7 +10,8 @@
 
 #define TSH_MAGIC "TSH1"
 #define TSH_MAGIC_SIZE 4
-#define TSH_VERSION 3
+#define TSH_VERSION 4
+#define TSH_VERSION_V3 3
 #define TSH_VERSION_WIDTHS 2
 #define TSH_VERSION_LEGACY 1
 #define CELL_RECORD_SIZE_V2 5
@@ -102,6 +103,100 @@ write_widths(FILE *file, const Sheet *sheet)
 }
 
 static int
+count_hidden_rows(const Sheet *sheet)
+{
+	int count = 0;
+	for (int row = 0; row <= MAX_ROW; row++)
+		if (sheet_is_row_hidden(sheet, row))
+			count++;
+	return count;
+}
+
+static int
+count_hidden_cols(const Sheet *sheet)
+{
+	int count = 0;
+	for (int col = 0; col <= MAX_COL; col++)
+		if (sheet_is_col_hidden(sheet, col))
+			count++;
+	return count;
+}
+
+static int
+write_hidden(FILE *file, const Sheet *sheet)
+{
+	unsigned char count_row[2];
+	unsigned char count_col[2];
+	int row_count = count_hidden_rows(sheet);
+	int col_count = count_hidden_cols(sheet);
+
+	put_u16_le(count_row, (unsigned int)row_count);
+	put_u16_le(count_col, (unsigned int)col_count);
+	if (fwrite(count_row, 1, sizeof(count_row), file) != sizeof(count_row))
+		return -1;
+	if (fwrite(count_col, 1, sizeof(count_col), file) != sizeof(count_col))
+		return -1;
+
+	for (int row = 0; row <= MAX_ROW; row++) {
+		unsigned char record[2];
+		if (!sheet_is_row_hidden(sheet, row))
+			continue;
+		put_u16_le(record, (unsigned int)row);
+		if (fwrite(record, 1, sizeof(record), file) != sizeof(record))
+			return -1;
+	}
+	for (int col = 0; col <= MAX_COL; col++) {
+		unsigned char record = (unsigned char)col;
+		if (!sheet_is_col_hidden(sheet, col))
+			continue;
+		if (fwrite(&record, 1, sizeof(record), file) != sizeof(record))
+			return -1;
+	}
+	return 0;
+}
+
+static int
+read_hidden(FILE *file, Sheet *sheet)
+{
+	unsigned char row_count_buffer[2];
+	unsigned char col_count_buffer[2];
+	unsigned int row_count;
+	unsigned int col_count;
+
+	if (fread(row_count_buffer, 1, sizeof(row_count_buffer), file) != sizeof(row_count_buffer))
+		return -1;
+	if (fread(col_count_buffer, 1, sizeof(col_count_buffer), file) != sizeof(col_count_buffer))
+		return -1;
+	row_count = get_u16_le(row_count_buffer);
+	col_count = get_u16_le(col_count_buffer);
+	if (row_count > (unsigned int)(MAX_ROW + 1) ||
+	    col_count > (unsigned int)(MAX_COL + 1))
+		return -1;
+
+	for (unsigned int index = 0; index < row_count; index++) {
+		unsigned char record[2];
+		unsigned int row;
+		if (fread(record, 1, sizeof(record), file) != sizeof(record))
+			return -1;
+		row = get_u16_le(record);
+		if (row > MAX_ROW)
+			return -1;
+		sheet_set_row_hidden(sheet, (int)row, 1);
+	}
+	for (unsigned int index = 0; index < col_count; index++) {
+		unsigned char record;
+		int col;
+		if (fread(&record, 1, sizeof(record), file) != sizeof(record))
+			return -1;
+		col = (int)record;
+		if (col > MAX_COL)
+			return -1;
+		sheet_set_col_hidden(sheet, col, 1);
+	}
+	return 0;
+}
+
+static int
 read_widths(FILE *file, Sheet *sheet)
 {
 	unsigned char count_buffer[WIDTH_COUNT_SIZE];
@@ -160,6 +255,8 @@ sheet_save(Sheet *sheet, const char *path)
 		goto fail;
 
 	if (write_widths(file, sheet) != 0)
+		goto fail;
+	if (write_hidden(file, sheet) != 0)
 		goto fail;
 
 	collect_cells(sheet, &cells, &cell_count);
@@ -258,19 +355,24 @@ sheet_load(Sheet *sheet, const char *path)
 	if (memcmp(header, TSH_MAGIC, TSH_MAGIC_SIZE) != 0)
 		goto bad;
 	version = header[TSH_MAGIC_SIZE];
-	if (version != TSH_VERSION && version != TSH_VERSION_WIDTHS &&
-	    version != TSH_VERSION_LEGACY)
+	if (version != TSH_VERSION && version != TSH_VERSION_V3 &&
+	    version != TSH_VERSION_WIDTHS && version != TSH_VERSION_LEGACY)
 		goto bad;
 
-	if (version == TSH_VERSION || version == TSH_VERSION_WIDTHS) {
+	if (version == TSH_VERSION || version == TSH_VERSION_V3 || version == TSH_VERSION_WIDTHS) {
 		if (read_widths(file, sheet) != 0)
+			goto bad;
+	}
+	if (version == TSH_VERSION) {
+		if (read_hidden(file, sheet) != 0)
 			goto bad;
 	}
 
 	for (;;) {
 		unsigned char record[CELL_RECORD_SIZE_V3];
 		size_t read_count;
-		size_t record_size = (version == TSH_VERSION) ? CELL_RECORD_SIZE_V3 : CELL_RECORD_SIZE_V2;
+		size_t record_size = (version == TSH_VERSION || version == TSH_VERSION_V3)
+		                     ? CELL_RECORD_SIZE_V3 : CELL_RECORD_SIZE_V2;
 		unsigned int row;
 		unsigned int col;
 		unsigned int flags = 0;
@@ -287,7 +389,7 @@ sheet_load(Sheet *sheet, const char *path)
 
 		row = get_u16_le(record);
 		col = record[2];
-		if (version == TSH_VERSION) {
+		if (version == TSH_VERSION || version == TSH_VERSION_V3) {
 			flags = record[3];
 			length = get_u16_le(record + 4);
 		} else {
