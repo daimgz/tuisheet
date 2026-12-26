@@ -167,6 +167,17 @@ def main():
         send(b"\x1b[C"),
         send(b"\x1b"),
     ]))
+    mouse_output = []
+
+    def mouse_session(send, text, raw):
+        send(b"\x1b[<0;16;4M")
+        send(b"\x1b[<32;36;6M")
+        mouse_output.append(text())
+        yield mouse_output[-1]
+
+    run_session(mouse_session)
+    checks.append(("mouse press and drag", "[VISUAL]" in mouse_output[0]))
+
     checks += [
         ("start normal", b"[NORMAL]" in output),
         ("normal mode badge", b"\x1b[48;2;21;83;158m" in output),

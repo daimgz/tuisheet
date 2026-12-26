@@ -23,12 +23,17 @@ typedef enum {
 	KEY_SHIFT_LEFT,
 	KEY_SHIFT_RIGHT,
 	KEY_CTRL_Q,
-	KEY_CTRL_S
+	KEY_CTRL_S,
+	KEY_MOUSE_PRESS,
+	KEY_MOUSE_RELEASE,
+	KEY_MOUSE_DRAG
 } KeyType;
 
 typedef struct {
 	KeyType type;
 	unsigned int ch; /* valid when type == KEY_CHAR */
+	int row;         /* 0-based terminal row, mouse only */
+	int col;         /* 0-based terminal column, mouse only */
 } Key;
 
 int term_init(void);

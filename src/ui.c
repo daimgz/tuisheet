@@ -12,7 +12,51 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#define GRID_MOUSE_ROW 2
+
 #define COLNAME_BUF_SIZE 16
+
+static int
+mouse_cell_at(UI *ui, int terminal_row, int terminal_col,
+              int *row, int *col)
+{
+	int sheet_row = ui->view_row;
+	int sheet_col;
+	int used_col = ROWNUM_WIDTH;
+	int delta = terminal_row - GRID_MOUSE_ROW;
+
+	if (delta < 0)
+		return -1;
+	for (int index = 0; index < delta;) {
+		if (sheet_row > MAX_ROW)
+			return -1;
+		if (!sheet_is_row_hidden(ui->sheet, sheet_row))
+			index++;
+		sheet_row++;
+	}
+	if (sheet_row > MAX_ROW)
+		return -1;
+
+	if (terminal_col < used_col)
+		return -1;
+	sheet_col = ui->view_col;
+	while (sheet_col <= MAX_COL) {
+		if (sheet_is_col_hidden(ui->sheet, sheet_col)) {
+			sheet_col++;
+			continue;
+		}
+		int width = sheet_get_col_width(ui->sheet, sheet_col);
+		if (terminal_col < used_col + width)
+			break;
+		used_col += width;
+		sheet_col++;
+	}
+	if (sheet_col > MAX_COL)
+		return -1;
+	*row = sheet_row;
+	*col = sheet_col;
+	return 0;
+}
 
 static int
 is_arrow(KeyType key_type)
@@ -1872,6 +1916,16 @@ change_column_width(UI *ui, int delta)
 static void
 handle_normal_key(UI *ui, Key *key)
 {
+	if (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG) {
+		int row, col;
+		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {
+			ui->cur_row = row;
+			ui->cur_col = col;
+			if (key->type == KEY_MOUSE_DRAG)
+				begin_selection(ui);
+		}
+		return;
+	}
 	if (key->type == KEY_CHAR) {
 		char character = (char)key->ch;
 
@@ -1999,6 +2053,18 @@ clear_selected_cells(UI *ui)
 static void
 handle_visual_key(UI *ui, Key *key)
 {
+	if (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG) {
+		int row, col;
+		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {
+			if (key->type == KEY_MOUSE_PRESS) {
+				ui->anchor_row = row;
+				ui->anchor_col = col;
+			}
+			ui->cur_row = row;
+			ui->cur_col = col;
+		}
+		return;
+	}
 	if (key->type == KEY_ESC) {
 		enter_normal(ui);
 		return;
@@ -2073,6 +2139,36 @@ is_shift_arrow_key(KeyType key_type)
 static void
 handle_command_key(UI *ui, Key *key)
 {
+	if (!ui->point_mode &&
+	    (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG)) {
+		int row, col;
+		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {
+			command_start_ref_pick(ui);
+			ui->point_range = key->type == KEY_MOUSE_DRAG ? 1 : 0;
+			ui->point_row = row;
+			ui->point_col = col;
+			ui->point_anchor_row = row;
+			ui->point_anchor_col = col;
+			command_update_ref_pick(ui);
+		}
+		return;
+	}
+	if (ui->point_mode &&
+	    (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG)) {
+		int row, col;
+		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {
+			if (key->type == KEY_MOUSE_PRESS) {
+				ui->point_range = 0;
+				ui->point_anchor_row = row;
+				ui->point_anchor_col = col;
+			} else
+				ui->point_range = 1;
+			ui->point_row = row;
+			ui->point_col = col;
+			command_update_ref_pick(ui);
+		}
+		return;
+	}
 	if (ui->mode == MODE_COMMAND && ui->point_mode &&
 	    (key->type == KEY_UP || key->type == KEY_DOWN ||
 	     key->type == KEY_LEFT || key->type == KEY_RIGHT ||
@@ -2194,6 +2290,37 @@ handle_search_key(UI *ui, Key *key)
 static void
 handle_insert_edit_key(UI *ui, Key *key)
 {
+	if (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG) {
+		int row, col;
+		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {
+			if (ui->point_mode) {
+				if (key->type == KEY_MOUSE_PRESS) {
+					ui->point_range = 0;
+					ui->point_anchor_row = row;
+					ui->point_anchor_col = col;
+				} else
+					ui->point_range = 1;
+				ui->point_row = row;
+				ui->point_col = col;
+				edit_update_ref_pick(ui);
+			} else if (ui->editbuf[0] == '=') {
+				ui->cur_row = row;
+				ui->cur_col = col;
+				ui->ref_pick_lock = 0;
+				edit_start_ref_pick(ui);
+				ui->point_range = key->type == KEY_MOUSE_DRAG ? 1 : 0;
+				ui->point_row = row;
+				ui->point_col = col;
+				ui->point_anchor_row = row;
+				ui->point_anchor_col = col;
+				edit_update_ref_pick(ui);
+			} else {
+				ui->cur_row = row;
+				ui->cur_col = col;
+			}
+		}
+		return;
+	}
 	/* Arrows only pick references when already in [INSERT:REF];
 	 * moving the text cursor must never activate ref pick. */
 	if (ui->point_mode && is_ref_pick_arrow(key->type)) {
