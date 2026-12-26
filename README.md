@@ -33,8 +33,8 @@ Saving without a file name shows an error (no prompt).
 
 - **Normal** (initial): arrows/Enter/Tab move the selection. `i` edits the cell (empty buffer), `e` edits the current cell content, `=` starts a formula in reference-pick mode, `v` enters Visual. `y` copies, `d` cuts, `p` pastes. `/` searches, `n`/`N` next/prev match. `u` undo, `U` redo. `:` enters command mode. `c>`/`c<` changes current column width. `Ctrl-S` saves.
 - **Insert** (edit): only entered from Normal (`i` / `e` / `=`). `Enter` commits and moves down, `Tab` commits and moves right, `Esc` cancels and returns to Normal. `Shift+Tab` toggles `[INSERT:REF]` / `[INSERT:EDIT]`; in `[INSERT:EDIT]` auto reference pick is disabled so you can type literal characters such as `$` (press `Shift+Tab` again to pick a reference with arrows). Arrow keys move the text cursor and never activate reference pick by themselves; in `[INSERT:REF]` arrows pick cell references (Shift extends a range).
-- **Visual**: `v` anchors the selection; arrows extend it; `y`/`d`/`p` act on the selection; `/` searches; `:` runs commands on the selection; `Esc` returns to Normal.
-- **Command**: `:bg #fff` / `:bg #ffffff` sets background color and `:fg #fff` sets text color for the current cell (or visual selection). `:bg none` / `:fg none` clears it. Up/Down browses command history. `Esc` cancels.
+- **Visual**: `v` anchors the selection; arrows extend it; `y`/`d` copy/cut the selection, and `p` pastes. Copy paste tiles the clipboard across the whole destination range and shifts relative formula references per tile; cut paste moves the copied block once. `/` searches; `:` runs commands on the selection; `Esc` returns to Normal.
+- **Command**: `:goto A1`, `:select A1:B2`, `:sort asc|desc <key-range> <table-range>`, `:bg #fff` / `:bg #ffffff`, and `:fg #fff` set the current cell or visual selection. `:bg none` / `:fg none` clears it. `:w`, `:q`, and `:wq` save/load lifecycle commands are available; `Esc` cancels. Up/Down browses command history.
 
 The formula bar sits at the top, like in Excel:
 

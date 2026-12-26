@@ -339,6 +339,24 @@ def main():
     checks.append(("IF returns string", "si" in if_rows[0]))
     checks.append(("IF string recalculates", "no" in if_rows[1]))
 
+    clipboard_tile_rows = []
+
+    def clipboard_tiles(send, text, raw):
+        send(b"i"), send(b"10"), send(b"\r")             # A1 = 10
+        send(b"\x1b[A"), send(b"\x1b[C")                 # move to B1
+        send(b"i"), send(b"20"), send(b"\r")             # B1 = 20
+        send(b"v"), send(b"\x1b[B")                      # select B1:B2
+        send(b"y")                                        # copy selection
+        send(b"\x1b[C"), send(b"\x1b[C")                 # move to D1
+        send(b"v")                                        # start visual range
+        send(b"\x1b[B"), send(b"\x1b[C")                 # select D1:E2
+        send(b"p")                                        # tile paste
+        clipboard_tile_rows.append(rendered_rows(raw()).get(3, ""))
+        yield clipboard_tile_rows[-1]
+
+    run_session(clipboard_tiles)
+    checks.append(("visual range tile paste", "20" in clipboard_tile_rows[0]))
+
     loaded_rows = []
     _, loaded_text = run_session_with_file(text_path, lambda send, text, raw: iter([
         send(b"\x1b[C"),  # move to B1
