@@ -126,6 +126,7 @@ term_init(void)
 	pushlen = pushpos = 0;
 	outlen = 0;
 	term_hide_cursor(1);
+	term_write("\x1b[?1000h\x1b[?1002h\x1b[?1006h", 28);
 	term_clear();
 	term_flush();
 	return 0;
@@ -138,6 +139,7 @@ term_shutdown(void)
 		return;
 
 	term_hide_cursor(0);
+	term_write("\x1b[?1000l\x1b[?1002l\x1b[?1006l", 28);
 	term_clear();
 	term_move(0, 0);
 	term_flush();
@@ -277,6 +279,43 @@ term_read_key(Key *key)
 				unread_bytes(&second, 1);
 				key->type = KEY_ESC;
 				return 0;
+			}
+			if (third == '<') {
+				unsigned char fourth;
+				unsigned int button = 0;
+				unsigned int col = 0;
+				unsigned int row = 0;
+				int phase = 0;
+
+				for (;;) {
+					if (!read_byte_timed(&fourth)) {
+						key->type = KEY_NONE;
+						return 0;
+					}
+					if (fourth >= '0' && fourth <= '9') {
+						if (phase == 0)
+							button = button * 10u + (unsigned int)(fourth - '0');
+						else if (phase == 1)
+							col = col * 10u + (unsigned int)(fourth - '0');
+						else
+							row = row * 10u + (unsigned int)(fourth - '0');
+					} else if (fourth == ';') {
+						phase++;
+					} else if (fourth == 'M' || fourth == 'm') {
+						key->row = (row > 0) ? (int)row - 1 : 0;
+						key->col = (col > 0) ? (int)col - 1 : 0;
+						if (fourth == 'm' || (button & 3u) == 3u)
+							key->type = KEY_MOUSE_RELEASE;
+						else if ((button & 32u) != 0)
+							key->type = KEY_MOUSE_DRAG;
+						else
+							key->type = KEY_MOUSE_PRESS;
+						return 0;
+					} else {
+						key->type = KEY_NONE;
+						return 0;
+					}
+				}
 			}
 			switch (third) {
 			case 'A': key->type = KEY_UP; return 0;
