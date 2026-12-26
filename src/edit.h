@@ -13,6 +13,8 @@ void edit_start_ref_pick(UI *ui);
 void edit_end_ref_pick(UI *ui);
 void edit_move_ref_pick(UI *ui, KeyType key_type, int extend_selection);
 void edit_update_ref_pick(UI *ui);
+int ref_pick_make_text(UI *ui, char *output, size_t output_size);
+void ref_pick_replace_command(UI *ui);
 void edit_refresh_ref_pick(UI *ui);
 
 #endif

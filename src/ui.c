@@ -12,6 +12,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#define COLNAME_BUF_SIZE 16
+
 static int
 is_arrow(KeyType key_type)
 {
@@ -1042,6 +1044,15 @@ begin_command(UI *ui)
 	ui->mode = MODE_COMMAND;
 	ui->pending_command = 0;
 	command_clear(ui);
+	ui->point_mode = 0;
+	ui->point_anchor = 0;
+	ui->point_range = 0;
+	ui->point_row = ui->cur_row;
+	ui->point_col = ui->cur_col;
+	ui->point_anchor_row = ui->cur_row;
+	ui->point_anchor_col = ui->cur_col;
+	ui->ref_start = 0;
+	ui->ref_len = 0;
 	ui->command_history_pos = ui->command_history_count;
 	ui->command_saved[0] = '\0';
 }
@@ -1057,6 +1068,52 @@ command_insert_char(UI *ui, char character)
 	ui->commandbuf[ui->command_cursor] = character;
 	ui->command_len++;
 	ui->command_cursor++;
+}
+
+static int
+command_ref_token_range(UI *ui, int *start, int *end)
+{
+	int cursor = ui->command_cursor;
+
+	if (cursor < 0)
+		cursor = 0;
+	if (cursor > ui->command_len)
+		cursor = ui->command_len;
+	*start = cursor;
+	while (*start > 0 && ui->commandbuf[*start - 1] != ' ' &&
+	       ui->commandbuf[*start - 1] != '\t')
+		(*start)--;
+	*end = cursor;
+	while (*end < ui->command_len && ui->commandbuf[*end] != ' ' &&
+	       ui->commandbuf[*end] != '\t')
+		(*end)++;
+	return *end > *start;
+}
+
+static void
+command_start_ref_pick(UI *ui)
+{
+	ui->point_mode = 1;
+	ui->point_range = 0;
+	ui->point_row = ui->cur_row;
+	ui->point_col = ui->cur_col;
+	ui->point_anchor_row = ui->cur_row;
+	ui->point_anchor_col = ui->cur_col;
+	command_ref_token_range(ui, &ui->ref_start, &ui->ref_len);
+	ui->ref_len -= ui->ref_start;
+}
+
+static void
+command_end_ref_pick(UI *ui)
+{
+	ui->point_mode = 0;
+	ui->point_range = 0;
+}
+
+static void
+command_update_ref_pick(UI *ui)
+{
+	ref_pick_replace_command(ui);
 }
 
 static void
@@ -2016,15 +2073,39 @@ is_shift_arrow_key(KeyType key_type)
 static void
 handle_command_key(UI *ui, Key *key)
 {
+	if (ui->mode == MODE_COMMAND && ui->point_mode &&
+	    (key->type == KEY_UP || key->type == KEY_DOWN ||
+	     key->type == KEY_LEFT || key->type == KEY_RIGHT ||
+	     key->type == KEY_SHIFT_UP || key->type == KEY_SHIFT_DOWN ||
+	     key->type == KEY_SHIFT_LEFT || key->type == KEY_SHIFT_RIGHT)) {
+		edit_move_ref_pick(ui, key->type,
+		                   key->type == KEY_SHIFT_UP || key->type == KEY_SHIFT_DOWN ||
+		                   key->type == KEY_SHIFT_LEFT || key->type == KEY_SHIFT_RIGHT);
+		command_update_ref_pick(ui);
+		return;
+	}
+
 	switch (key->type) {
+	case KEY_SHIFT_TAB:
+		if (ui->point_mode)
+			command_end_ref_pick(ui);
+		else
+			command_start_ref_pick(ui);
+		break;
 	case KEY_ESC:
+		command_end_ref_pick(ui);
 		ui->mode = ui->command_return_mode;
 		command_clear(ui);
 		break;
 	case KEY_ENTER:
+		command_end_ref_pick(ui);
 		execute_command(ui);
 		break;
 	case KEY_BACKSPACE:
+		if (ui->point_mode) {
+			ui->point_mode = 0;
+			ui->point_range = 0;
+		}
 		command_backspace(ui);
 		ui->command_history_pos = ui->command_history_count;
 		ui->command_saved[0] = '\0';
@@ -2061,6 +2142,10 @@ handle_command_key(UI *ui, Key *key)
 		ui->command_cursor = ui->command_len;
 		break;
 	case KEY_CHAR:
+		if (ui->point_mode) {
+			ui->point_mode = 0;
+			ui->point_range = 0;
+		}
 		command_insert_char(ui, (char)key->ch);
 		ui->command_history_pos = ui->command_history_count;
 		ui->command_saved[0] = '\0';
