@@ -14,7 +14,9 @@ typedef enum {
 	UNDO_SET_INPUT = 0,
 	UNDO_SET_BG,
 	UNDO_SET_FG,
-	UNDO_SET_COL_WIDTH
+	UNDO_SET_COL_WIDTH,
+	UNDO_SET_ROW_HIDDEN,
+	UNDO_SET_COL_HIDDEN
 } UndoKind;
 
 typedef struct {

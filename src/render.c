@@ -188,8 +188,14 @@ render_column_headers(UI *ui, int view_cols)
 	for (int column = 0; column < ROWNUM_WIDTH; column++)
 		term_write(" ", 1);
 	term_printf(STYLE_RESET);
+	int sheet_col = ui->view_col;
+
 	for (int column = 0; column < view_cols; column++) {
-		int sheet_col = ui->view_col + column;
+		while (sheet_col <= MAX_COL && sheet_is_col_hidden(ui->sheet, sheet_col))
+			sheet_col++;
+		if (sheet_col > MAX_COL)
+			break;
+
 		int col_width = sheet_get_col_width(ui->sheet, sheet_col);
 		char header_name[COLNAME_BUF_SIZE];
 		int name_length;
@@ -212,6 +218,7 @@ render_column_headers(UI *ui, int view_cols)
 			term_write(" ", 1);
 		term_printf(STYLE_RESET);
 		used_width += col_width;
+		sheet_col++;
 	}
 	term_printf(STYLE_HEADER);
 	for (int column = used_width; column < ui->cols; column++)
@@ -227,8 +234,14 @@ render_grid(UI *ui, int view_rows, int view_cols,
 {
 	char display_buffer[DISPLAY_BUF_SIZE];
 
+	int sheet_row = ui->view_row;
+
 	for (int row_index = 0; row_index < view_rows; row_index++) {
-		int sheet_row = ui->view_row + row_index;
+		while (sheet_row <= MAX_ROW && sheet_is_row_hidden(ui->sheet, sheet_row))
+			sheet_row++;
+		if (sheet_row > MAX_ROW)
+			break;
+
 		char row_label[ROW_LABEL_BUF_SIZE];
 
 		term_move(GRID_START_ROW + row_index, 0);
@@ -239,8 +252,14 @@ render_grid(UI *ui, int view_rows, int view_cols,
 		term_write(row_label, strlen(row_label));
 		term_printf(STYLE_RESET);
 
+		int sheet_col = ui->view_col;
+
 		for (int col_index = 0; col_index < view_cols; col_index++) {
-			int sheet_col = ui->view_col + col_index;
+			while (sheet_col <= MAX_COL && sheet_is_col_hidden(ui->sheet, sheet_col))
+				sheet_col++;
+			if (sheet_col > MAX_COL)
+				break;
+
 			int col_width = sheet_get_col_width(ui->sheet, sheet_col);
 			Cell *cell = sheet_get_cell(ui->sheet, sheet_row, sheet_col);
 			char cell_text[CELL_TEXT_BUF_SIZE];
@@ -305,8 +324,10 @@ render_grid(UI *ui, int view_rows, int view_cols,
 
 			if (is_active_in_range || is_point || is_point_range || is_selected || is_current || cell_has_bg(cell) || cell_has_fg(cell))
 				term_printf("\x1b[0m");
+			sheet_col++;
 		}
 		term_printf("\x1b[K");
+		sheet_row++;
 	}
 }
 

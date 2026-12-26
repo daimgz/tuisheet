@@ -42,7 +42,13 @@ columns_fit(UI *ui, int start_col)
 	int count = 0;
 	int col = start_col;
 
-	while (col <= MAX_COL && available >= sheet_get_col_width(ui->sheet, col)) {
+	while (col <= MAX_COL) {
+		if (sheet_is_col_hidden(ui->sheet, col)) {
+			col++;
+			continue;
+		}
+		if (available < sheet_get_col_width(ui->sheet, col))
+			break;
 		available -= sheet_get_col_width(ui->sheet, col);
 		count++;
 		col++;
@@ -63,6 +69,27 @@ ui_clamp_view(UI *ui)
 	ui->view_row = MIN(MAX(ui->view_row, 0), MAX_ROW);
 	ui->view_col = MIN(MAX(ui->view_col, 0), MAX_COL);
 
+	while (ui->view_row <= MAX_ROW && sheet_is_row_hidden(ui->sheet, ui->view_row))
+		ui->view_row++;
+	while (ui->view_col <= MAX_COL && sheet_is_col_hidden(ui->sheet, ui->view_col))
+		ui->view_col++;
+	while (ui->cur_row <= MAX_ROW && sheet_is_row_hidden(ui->sheet, ui->cur_row)) {
+		int next_row = ui->cur_row + 1;
+		if (next_row > MAX_ROW)
+			next_row = ui->cur_row - 1;
+		if (next_row < 0)
+			break;
+		ui->cur_row = next_row;
+	}
+	while (ui->cur_col <= MAX_COL && sheet_is_col_hidden(ui->sheet, ui->cur_col)) {
+		int next_col = ui->cur_col + 1;
+		if (next_col > MAX_COL)
+			next_col = ui->cur_col - 1;
+		if (next_col < 0)
+			break;
+		ui->cur_col = next_col;
+	}
+
 	if (ui->cur_row < ui->view_row)
 		ui->view_row = ui->cur_row;
 	if (ui->cur_col < ui->view_col)
@@ -71,11 +98,30 @@ ui_clamp_view(UI *ui)
 	visible_cols = columns_fit(ui, ui->view_col);
 	while (ui->cur_col >= ui->view_col + visible_cols && ui->view_col < ui->cur_col) {
 		ui->view_col++;
+		while (ui->view_col <= MAX_COL && sheet_is_col_hidden(ui->sheet, ui->view_col))
+			ui->view_col++;
 		visible_cols = columns_fit(ui, ui->view_col);
 	}
 
-	if (ui->cur_row >= ui->view_row + visible_rows)
-		ui->view_row = ui->cur_row - visible_rows + 1;
+	if (ui->cur_row >= ui->view_row + visible_rows) {
+		int visible_count = 0;
+		int row = ui->view_row;
+
+		while (row <= MAX_ROW && visible_count < visible_rows) {
+			if (!sheet_is_row_hidden(ui->sheet, row))
+				visible_count++;
+			row++;
+		}
+		ui->view_row = ui->cur_row;
+		visible_count = 0;
+		while (ui->view_row > 0 && visible_count < visible_rows - 1) {
+			ui->view_row--;
+			if (!sheet_is_row_hidden(ui->sheet, ui->view_row))
+				visible_count++;
+		}
+		while (ui->view_row <= MAX_ROW && sheet_is_row_hidden(ui->sheet, ui->view_row))
+			ui->view_row++;
+	}
 
 	ui->view_row = MIN(MAX(ui->view_row, 0), MAX_ROW);
 	ui->view_col = MIN(MAX(ui->view_col, 0), MAX_COL);
@@ -292,6 +338,36 @@ record_set_fg(UI *ui, int row, int col, const Cell *before_cell,
 }
 
 static void
+record_set_row_hidden(UI *ui, int row, int before_hidden, int after_hidden)
+{
+	UndoAction action;
+
+	if (before_hidden == after_hidden || !ui->undo_grouping)
+		return;
+	memset(&action, 0, sizeof(action));
+	action.kind = UNDO_SET_ROW_HIDDEN;
+	action.row = row;
+	action.data.width.before_width = before_hidden;
+	action.data.width.after_width = after_hidden;
+	undo_group_push_action(&ui->undo_current, &action);
+}
+
+static void
+record_set_col_hidden(UI *ui, int col, int before_hidden, int after_hidden)
+{
+	UndoAction action;
+
+	if (before_hidden == after_hidden || !ui->undo_grouping)
+		return;
+	memset(&action, 0, sizeof(action));
+	action.kind = UNDO_SET_COL_HIDDEN;
+	action.col = col;
+	action.data.width.before_width = before_hidden;
+	action.data.width.after_width = after_hidden;
+	undo_group_push_action(&ui->undo_current, &action);
+}
+
+static void
 record_set_col_width(UI *ui, int col, int before_width, int after_width)
 {
 	UndoAction action;
@@ -339,6 +415,14 @@ apply_action(UI *ui, const UndoAction *action, int forward)
 	case UNDO_SET_COL_WIDTH:
 		sheet_set_col_width(ui->sheet, action->col,
 		                    forward ? action->data.width.after_width : action->data.width.before_width);
+		break;
+	case UNDO_SET_ROW_HIDDEN:
+		sheet_set_row_hidden(ui->sheet, action->row,
+		                     forward ? action->data.width.after_width : action->data.width.before_width);
+		break;
+	case UNDO_SET_COL_HIDDEN:
+		sheet_set_col_hidden(ui->sheet, action->col,
+		                     forward ? action->data.width.after_width : action->data.width.before_width);
 		break;
 	}
 }
@@ -1101,6 +1185,104 @@ command_split(char *line, char *argv[], int max_args)
 	return argc;
 }
 
+static int
+parse_row_range(const char *text, int *row0, int *row1)
+{
+	char left[16];
+	char right[16];
+	const char *colon;
+	int left_len;
+	int right_len;
+	char *end_left;
+	char *end_right;
+	long first;
+	long last;
+
+	colon = strchr(text, ':');
+	if (colon) {
+		left_len = (int)(colon - text);
+		right_len = (int)strlen(colon + 1);
+		if (left_len <= 0 || left_len >= (int)sizeof(left) ||
+		    right_len <= 0 || right_len >= (int)sizeof(right))
+			return -1;
+		memcpy(left, text, (size_t)left_len);
+		left[left_len] = '\0';
+		snprintf(right, sizeof(right), "%s", colon + 1);
+	} else {
+		left_len = (int)strlen(text);
+		if (left_len <= 0 || left_len >= (int)sizeof(left))
+			return -1;
+		snprintf(left, sizeof(left), "%s", text);
+		snprintf(right, sizeof(right), "%s", text);
+	}
+
+	first = strtol(left, &end_left, 10);
+	last = strtol(right, &end_right, 10);
+	if (*end_left != '\0' || *end_right != '\0' ||
+	    first < 1 || last < 1 || first > MAX_ROW + 1 || last > MAX_ROW + 1)
+		return -1;
+
+	*row0 = (int)MIN(first, last) - 1;
+	*row1 = (int)MAX(first, last) - 1;
+	return 0;
+}
+
+static int
+parse_column_range(const char *text, int *col0, int *col1)
+{
+	char left[16];
+	char right[16];
+	const char *colon;
+	int left_len;
+	int right_len;
+	int first = 0;
+	int last = 0;
+
+	colon = strchr(text, ':');
+	if (colon) {
+		left_len = (int)(colon - text);
+		right_len = (int)strlen(colon + 1);
+		if (left_len <= 0 || left_len >= (int)sizeof(left) ||
+		    right_len <= 0 || right_len >= (int)sizeof(right))
+			return -1;
+		memcpy(left, text, (size_t)left_len);
+		left[left_len] = '\0';
+		snprintf(right, sizeof(right), "%s", colon + 1);
+	} else {
+		left_len = (int)strlen(text);
+		if (left_len <= 0 || left_len >= (int)sizeof(left))
+			return -1;
+		snprintf(left, sizeof(left), "%s", text);
+		snprintf(right, sizeof(right), "%s", text);
+	}
+
+	for (int i = 0; left[i] != '\0'; i++) {
+		if (left[i] >= 'a' && left[i] <= 'z')
+			left[i] = (char)(left[i] - 'a' + 'A');
+		if (left[i] < 'A' || left[i] > 'Z')
+			return -1;
+	}
+	for (int i = 0; right[i] != '\0'; i++) {
+		if (right[i] >= 'a' && right[i] <= 'z')
+			right[i] = (char)(right[i] - 'a' + 'A');
+		if (right[i] < 'A' || right[i] > 'Z')
+			return -1;
+	}
+
+	for (int i = 0; left[i] != '\0'; i++)
+		first = first * 26 + (left[i] - 'A' + 1);
+	for (int i = 0; right[i] != '\0'; i++)
+		last = last * 26 + (right[i] - 'A' + 1);
+	first--;
+	last--;
+	if (first < 0 || last < 0 || first > MAX_COL || last > MAX_COL)
+		return -1;
+
+	*col0 = MIN(first, last);
+	*col1 = MAX(first, last);
+	return 0;
+}
+
 static void
 select_range(UI *ui, int row0, int col0, int row1, int col1)
 {
@@ -1371,6 +1553,119 @@ execute_command(UI *ui)
 		} else {
 			set_status(ui, "error: use :select A1:B2");
 		}
+	} else if (strcmp(argv[0], "hide") == 0) {
+		int row0, col0, row1, col1;
+		int hide_row0 = 0;
+		int hide_row1 = 0;
+		int hide_col0 = 0;
+		int hide_col1 = 0;
+		int parsed = -1;
+
+		if (argc == 3 && strcmp(argv[1], "row") == 0) {
+			if (parse_row_range(argv[2], &hide_row0, &hide_row1) == 0)
+				parsed = 0;
+			else if (parse_range(argv[2], &row0, &col0, &row1, &col1) == 0) {
+				hide_row0 = row0;
+				hide_row1 = row1;
+				parsed = 0;
+			}
+		} else if (argc == 3 && strcmp(argv[1], "col") == 0) {
+			if (parse_column_range(argv[2], &hide_col0, &hide_col1) == 0)
+				parsed = 0;
+			else if (parse_range(argv[2], &row0, &col0, &row1, &col1) == 0) {
+				hide_col0 = col0;
+				hide_col1 = col1;
+				parsed = 0;
+			}
+		}
+		if (parsed == 0) {
+			undo_begin(ui);
+			if (strcmp(argv[1], "row") == 0) {
+				for (int row = hide_row0; row <= hide_row1; row++) {
+					int before = sheet_is_row_hidden(ui->sheet, row);
+					record_set_row_hidden(ui, row, before, 1);
+					sheet_set_row_hidden(ui->sheet, row, 1);
+				}
+				while (ui->cur_row >= hide_row0 && ui->cur_row <= hide_row1) {
+					if (ui->cur_row < MAX_ROW)
+						ui->cur_row++;
+					else
+						ui->cur_row--;
+					if (!sheet_is_row_hidden(ui->sheet, ui->cur_row))
+						break;
+				}
+			} else {
+				for (int col = hide_col0; col <= hide_col1; col++) {
+					int before = sheet_is_col_hidden(ui->sheet, col);
+					record_set_col_hidden(ui, col, before, 1);
+					sheet_set_col_hidden(ui->sheet, col, 1);
+				}
+				while (ui->cur_col >= hide_col0 && ui->cur_col <= hide_col1) {
+					if (ui->cur_col < MAX_COL)
+						ui->cur_col++;
+					else
+						ui->cur_col--;
+					if (!sheet_is_col_hidden(ui->sheet, ui->cur_col))
+						break;
+				}
+				while (ui->cur_col <= MAX_COL && sheet_is_col_hidden(ui->sheet, ui->cur_col))
+					ui->cur_col++;
+				if (ui->cur_col > MAX_COL)
+					ui->cur_col = hide_col0 > 0 ? hide_col0 - 1 : 0;
+			}
+			ui_clamp_view(ui);
+			undo_commit(ui);
+			set_status(ui, "");
+		} else {
+			set_status(ui, "error: use :hide row|col <range>");
+		}
+	} else if (strcmp(argv[0], "show") == 0) {
+		int row0, col0, row1, col1;
+		int show_row0 = 0;
+		int show_row1 = 0;
+		int show_col0 = 0;
+		int show_col1 = 0;
+		int parsed = -1;
+
+		if (argc == 3 && strcmp(argv[1], "row") == 0) {
+			if (parse_row_range(argv[2], &show_row0, &show_row1) == 0)
+				parsed = 0;
+			else if (parse_range(argv[2], &row0, &col0, &row1, &col1) == 0) {
+				show_row0 = row0;
+				show_row1 = row1;
+				parsed = 0;
+			}
+		} else if (argc == 3 && strcmp(argv[1], "col") == 0) {
+			if (parse_column_range(argv[2], &show_col0, &show_col1) == 0)
+				parsed = 0;
+			else if (parse_range(argv[2], &row0, &col0, &row1, &col1) == 0) {
+				show_col0 = col0;
+				show_col1 = col1;
+				parsed = 0;
+			}
+		}
+
+		if (parsed == 0) {
+			undo_begin(ui);
+			if (strcmp(argv[1], "row") == 0) {
+				for (int row = show_row0; row <= show_row1; row++) {
+					int before = sheet_is_row_hidden(ui->sheet, row);
+					record_set_row_hidden(ui, row, before, 0);
+					sheet_set_row_hidden(ui->sheet, row, 0);
+				}
+			} else {
+				for (int col = show_col0; col <= show_col1; col++) {
+					int before = sheet_is_col_hidden(ui->sheet, col);
+					record_set_col_hidden(ui, col, before, 0);
+					sheet_set_col_hidden(ui->sheet, col, 0);
+				}
+			}
+			ui_clamp_view(ui);
+			undo_commit(ui);
+			set_status(ui, "");
+		} else {
+			set_status(ui, "error: use :show row|col <range>");
+		}
 	} else if (strcmp(argv[0], "sort") == 0) {
 		if (argc == 4 && strcmp(argv[1], "asc") == 0)
 			run_sort(ui, argv[2], argv[3], 0);
@@ -1408,8 +1703,25 @@ execute_command(UI *ui)
 static void
 move_cur(UI *ui, int delta_row, int delta_col)
 {
+	if (delta_col != 0) {
+		ui->cur_col = MIN(MAX(ui->cur_col + delta_col, 0), MAX_COL);
+		while (sheet_is_col_hidden(ui->sheet, ui->cur_col)) {
+			int next_col = ui->cur_col + (delta_col > 0 ? 1 : -1);
+			if (next_col < 0 || next_col > MAX_COL)
+				break;
+			ui->cur_col = next_col;
+		}
+	}
+	if (delta_row == 0)
+		return;
+
 	ui->cur_row = MIN(MAX(ui->cur_row + delta_row, 0), MAX_ROW);
-	ui->cur_col = MIN(MAX(ui->cur_col + delta_col, 0), MAX_COL);
+	while (sheet_is_row_hidden(ui->sheet, ui->cur_row)) {
+		int next_row = ui->cur_row + (delta_row > 0 ? 1 : -1);
+		if (next_row < 0 || next_row > MAX_ROW)
+			break;
+		ui->cur_row = next_row;
+	}
 }
 
 static int
