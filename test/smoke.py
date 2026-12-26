@@ -169,9 +169,11 @@ def main():
     ]))
     checks += [
         ("start normal", b"[NORMAL]" in output),
+        ("normal mode badge", b"\x1b[48;2;21;83;158m" in output),
         ("insert mode", b"[INSERT:EDIT]" in output),
         ("visual mode", b"[VISUAL]" in output),
-        ("visual selection highlight", b"\x1b[44;30m" in output),
+        ("visual mode badge purple", b"\x1b[48;2;125;75;180m" in output),
+        ("visual selection highlight", b"\x1b[48;2;58;93;193m" in output),
     ]
 
     output, _ = run_session(lambda send, text, raw: iter([
@@ -182,22 +184,38 @@ def main():
     ]))
     checks.append(("formula ref in bar", b"A2" in output and b"[INSERT:EDIT]" in output))
 
+    ref_hidden_output = []
+
+    def ref_skips_hidden(send, text, raw):
+        send(b"\x3a"), send(b"hide col B"), send(b"\r")
+        send(b"\x3a"), send(b"hide row 2"), send(b"\r")
+        send(b"="), send(b"\x1b[C"), send(b"\x1b[B")
+        ref_hidden_output.append(text())
+        yield ref_hidden_output[-1]
+
+    run_session(ref_skips_hidden)
+    checks.append(("REF mode skips hidden rows and cols",
+                   "=C2" in ref_hidden_output[0] or "=C3" in ref_hidden_output[0]))
+
     output, _ = run_session(lambda send, text, raw: iter([
         send(b"\x1b[1;2C"),  # Shift+Right
         send(b"\x1b[1;2B"),  # Shift+Down
     ]))
-    checks.append(("shift arrows select", b"[VISUAL]" in output and b"\x1b[44;30m" in output))
+    checks.append(("shift arrows select", b"[VISUAL]" in output and b"\x1b[48;2;58;93;193m" in output))
+    checks.append(("visual range in formula bar", b" A1:B2  fx " in output))
+    checks.append(("selection headers use active bold blue",
+                   b"\x1b[1m\x1b[48;2;21;83;158m" in output))
 
     header_output, _ = run_session(lambda send, text, raw: iter([
         send(b"\x1b[B"), send(b"\x1b[C"),  # move to B2
     ]))
     frames = header_output.split(b"\x1b[2;1H")
-    checks.append(("active column header white",
-                   any(b"\x1b[47;30m    A     \x1b[0m" in frame for frame in frames) and
-                   b"\x1b[47;30m    B     \x1b[0m" in frames[-1]))
-    checks.append(("active row header white",
-                   any(b"\x1b[47;30m   1 \x1b[0m" in frame for frame in frames) and
-                   b"\x1b[47;30m   2 \x1b[0m" in frames[-1]))
+    checks.append(("active column header blue",
+                   any(b"\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m    A     \x1b[0m" in frame for frame in frames) and
+                   b"\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m    B     \x1b[0m" in frames[-1]))
+    checks.append(("active row header blue",
+                   any(b"\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m   1 \x1b[0m" in frame for frame in frames) and
+                   b"\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m   2 \x1b[0m" in frames[-1]))
 
     output, _ = run_session(lambda send, text, raw: iter([
         send(b"="),
@@ -302,6 +320,19 @@ def main():
                    ["INSERT:EDIT", "INSERT:EDIT"]))
     checks.append(("e edit Shift+Tab enters ref",
                    observed[2][1] == "INSERT:REF"))
+
+    command_ref_rows = []
+
+    def command_shift_tab_ref(send, text, raw):
+        send(b":"), send(b"select "), send(b"\x1b[Z")
+        send(b"\x1b[B"), send(b"\x1b[C")
+        command_ref_rows.append(text())
+        yield command_ref_rows[-1]
+
+    run_session(command_shift_tab_ref)
+    checks.append(("command Shift+Tab enters ref and inserts range",
+                   "select A1" in command_ref_rows[-1] or
+                   "select B2" in command_ref_rows[-1]))
 
     observed.clear()
 
