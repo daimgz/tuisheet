@@ -51,6 +51,7 @@ typedef struct {
 
 typedef struct {
 	char *formula;
+	char literal[128];
 	CellStyle style;
 } ClipboardCell;
 

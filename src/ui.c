@@ -572,6 +572,12 @@ clipboard_capture_cell(ClipboardCell *dest, const Cell *src)
 		return;
 	if (src->formula)
 		dest->formula = estrdup(src->formula);
+	{
+		char display[128];
+		const char *literal = cell_display(src, display, sizeof(display));
+		if (literal)
+			snprintf(dest->literal, sizeof(dest->literal), "%s", literal);
+	}
 	dest->style = cell_style(src);
 }
 
@@ -715,6 +721,57 @@ remap_sheet_refs_for_move(UI *ui,
 	                               src_row0, src_col0, src_row1, src_col1,
 	                               dst_row0, dst_col0,
 	                               record_move_ref_rewrite, ui);
+}
+
+static void
+paste_clipboard_literal(UI *ui)
+{
+	int dest_row = ui->cur_row;
+	int dest_col = ui->cur_col;
+	int dest_row1;
+	int dest_col1;
+
+	if (!ui->clipboard.valid) {
+		set_status(ui, "clipboard empty");
+		return;
+	}
+	if (ui->mode == MODE_VISUAL) {
+		selection_bounds(ui, 1, &dest_row, &dest_col, &dest_row1, &dest_col1);
+	} else {
+		dest_row1 = dest_row;
+		dest_col1 = dest_col;
+	}
+	if (dest_row1 > MAX_ROW || dest_col1 > MAX_COL) {
+		set_status(ui, "error: paste out of range");
+		return;
+	}
+
+	undo_begin(ui);
+	if (ui->clipboard.cut) {
+		int src_row0 = ui->clipboard.src_row;
+		int src_col0 = ui->clipboard.src_col;
+		int src_row1 = src_row0 + ui->clipboard.rows - 1;
+		int src_col1 = src_col0 + ui->clipboard.cols - 1;
+
+		for (int row = src_row0; row <= src_row1; row++) {
+			for (int col = src_col0; col <= src_col1; col++)
+				clear_cell_recorded(ui, row, col);
+		}
+		ui->clipboard.cut = 0;
+	}
+	for (int row = dest_row; row <= dest_row1; row++) {
+		for (int col = dest_col; col <= dest_col1; col++) {
+			int src_row = (row - dest_row) % ui->clipboard.rows;
+			int src_col = (col - dest_col) % ui->clipboard.cols;
+			ClipboardCell *src = &ui->clipboard.cells[src_row * ui->clipboard.cols + src_col];
+			const char *literal = src->literal[0] != '\0' ? src->literal : NULL;
+
+			set_cell_input_recorded(ui, row, col, literal);
+		}
+	}
+	ui->cur_row = dest_row;
+	ui->cur_col = dest_col;
+	undo_commit(ui);
 }
 
 static void
@@ -2034,6 +2091,10 @@ handle_normal_key(UI *ui, Key *key)
 			paste_clipboard(ui);
 			return;
 		}
+		if (character == 'P') {
+			paste_clipboard_literal(ui);
+			return;
+		}
 		if (character == 'u') {
 			do_undo(ui);
 			return;
@@ -2166,6 +2227,10 @@ handle_rapid_key(UI *ui, Key *key)
 	}
 	if (key->type == KEY_CHAR) {
 		char character = (char)key->ch;
+		if (character == 'P') {
+			paste_clipboard_literal(ui);
+			return;
+		}
 		char initial[2] = { character, '\0' };
 
 		begin_edit(ui, initial, 0);
@@ -2251,6 +2316,11 @@ handle_visual_key(UI *ui, Key *key)
 	}
 	if (key->type == KEY_CHAR && (char)key->ch == 'p') {
 		paste_clipboard(ui);
+		exit_visual(ui);
+		return;
+	}
+	if (key->type == KEY_CHAR && (char)key->ch == 'P') {
+		paste_clipboard_literal(ui);
 		exit_visual(ui);
 		return;
 	}
