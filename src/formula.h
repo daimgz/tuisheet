@@ -34,5 +34,16 @@ void formula_shift_refs(const char *src, char *dst, size_t dst_size, int row_del
 void formula_remap_refs(const char *src, char *dst, size_t dst_size,
                         int src_row0, int src_col0, int src_row1, int src_col1,
                         int dst_row0, int dst_col0);
+/* Remaps refs inside a rectangular range using a row permutation map.
+ * row_map[row - row0] gives the destination row. Columns are unchanged. */
+void formula_remap_rows(const char *src, char *dst, size_t dst_size,
+                        int row0, int row1, int col0, int col1,
+                        const int *row_map);
+/* Remaps refs in a formula that moved from src_row to dest_row within a
+ * row-sorted table. Refs inside the table follow row_map; refs outside the
+ * table shift by the formula's row delta (Excel cut/paste behavior). */
+void formula_remap_rows_for_move(const char *src, char *dst, size_t dst_size,
+                                 int row0, int row1, int col0, int col1,
+                                 const int *row_map, int src_row, int dest_row);
 
 #endif

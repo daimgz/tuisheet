@@ -12,6 +12,7 @@
 #define ALPHABET_SIZE       26
 #define HASH_ROW_MUL        131542391u
 #define HASH_COL_MUL        2654435761u
+#define REMAP_BUF_SIZE      512
 
 static unsigned int
 hash_rc(int row, int col)
@@ -379,4 +380,69 @@ col_to_name(int col, char *out, size_t outsz)
 	while (count > 0 && written + 1 < outsz)
 		out[written++] = tmp[--count];
 	out[written] = '\0';
+}
+
+void
+sheet_remap_refs_outside_range(Sheet *sheet,
+                               int src_row0, int src_col0,
+                               int src_row1, int src_col1,
+                               int dst_row0, int dst_col0,
+                               SheetFormulaRewriteFn on_rewrite,
+                               void *ctx)
+{
+	if (!sheet)
+		return;
+	for (int bucket = 0; bucket < sheet->nbuckets; bucket++) {
+		for (Cell *cell = sheet->buckets[bucket]; cell; cell = cell->next) {
+			char remapped[REMAP_BUF_SIZE];
+			const char *before;
+
+			if (!cell->formula || cell->formula[0] != '=')
+				continue;
+			if (cell->row >= src_row0 && cell->row <= src_row1 &&
+			    cell->col >= src_col0 && cell->col <= src_col1)
+				continue;
+			formula_remap_refs(cell->formula, remapped, sizeof(remapped),
+			                   src_row0, src_col0, src_row1, src_col1,
+			                   dst_row0, dst_col0);
+			if (strcmp(remapped, cell->formula) == 0)
+				continue;
+			before = cell->formula;
+			if (on_rewrite)
+				on_rewrite(ctx, cell->row, cell->col, before, remapped);
+			sheet_set_input(sheet, cell->row, cell->col, remapped);
+		}
+	}
+}
+
+void
+sheet_remap_refs_row_map_outside_range(Sheet *sheet,
+                                       int row0, int row1,
+                                       int col0, int col1,
+                                       const int *row_map,
+                                       SheetFormulaRewriteFn on_rewrite,
+                                       void *ctx)
+{
+	if (!sheet)
+		return;
+	for (int bucket = 0; bucket < sheet->nbuckets; bucket++) {
+		for (Cell *cell = sheet->buckets[bucket]; cell; cell = cell->next) {
+			char remapped[REMAP_BUF_SIZE];
+			const char *before;
+
+			if (!cell->formula || cell->formula[0] != '=')
+				continue;
+			if (cell->row >= row0 && cell->row <= row1 &&
+			    cell->col >= col0 && cell->col <= col1)
+				continue;
+			formula_remap_rows(cell->formula, remapped, sizeof(remapped),
+			                   row0, row1, col0, col1, row_map);
+			if (strcmp(remapped, cell->formula) == 0)
+				continue;
+			before = cell->formula;
+			if (on_rewrite)
+				on_rewrite(ctx, cell->row, cell->col, before, remapped);
+			sheet_set_input(sheet, cell->row, cell->col, remapped);
+		}
+	}
 }

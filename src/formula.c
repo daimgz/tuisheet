@@ -353,6 +353,85 @@ formula_remap_refs(const char *src, char *dst, size_t dst_size,
 	rewrite_refs(src, dst, dst_size, map_remap_ref, &ctx);
 }
 
+typedef struct {
+	int row0;
+	int row1;
+	int col0;
+	int col1;
+	const int *row_map;
+} RemapRowsCtx;
+
+static int
+map_remap_row_ref(int row, int col, int col_abs, int row_abs,
+                  int *new_row, int *new_col, void *ctx)
+{
+	RemapRowsCtx *remap = ctx;
+	int target_row;
+
+	(void)col_abs;
+	if (row < remap->row0 || row > remap->row1 ||
+	    col < remap->col0 || col > remap->col1)
+		return 0;
+	target_row = row_abs ? row : remap->row_map[row - remap->row0];
+	if (target_row < 0 || target_row > MAX_ROW)
+		return 0;
+	*new_row = target_row;
+	*new_col = col;
+	return 1;
+}
+
+void
+formula_remap_rows(const char *src, char *dst, size_t dst_size,
+                   int row0, int row1, int col0, int col1,
+                   const int *row_map)
+{
+	RemapRowsCtx ctx = { row0, row1, col0, col1, row_map };
+
+	rewrite_refs(src, dst, dst_size, map_remap_row_ref, &ctx);
+}
+
+typedef struct {
+	int row0;
+	int row1;
+	int col0;
+	int col1;
+	const int *row_map;
+	int row_delta;
+} RemapRowsMoveCtx;
+
+static int
+map_remap_row_move_ref(int row, int col, int col_abs, int row_abs,
+                       int *new_row, int *new_col, void *ctx)
+{
+	RemapRowsMoveCtx *remap = ctx;
+	int target_row;
+	int target_col = col;
+
+	(void)col_abs;
+
+	if (row >= remap->row0 && row <= remap->row1 &&
+	    col >= remap->col0 && col <= remap->col1) {
+		target_row = row_abs ? row : remap->row_map[row - remap->row0];
+	} else {
+		target_row = row_abs ? row : row + remap->row_delta;
+	}
+	if (target_row < 0 || target_row > MAX_ROW || target_col < 0 || target_col > MAX_COL)
+		return 0;
+	*new_row = target_row;
+	*new_col = target_col;
+	return 1;
+}
+
+void
+formula_remap_rows_for_move(const char *src, char *dst, size_t dst_size,
+                            int row0, int row1, int col0, int col1,
+                            const int *row_map, int src_row, int dest_row)
+{
+	RemapRowsMoveCtx ctx = { row0, row1, col0, col1, row_map, dest_row - src_row };
+
+	rewrite_refs(src, dst, dst_size, map_remap_row_move_ref, &ctx);
+}
+
 ExprValue
 expr_num(double num)
 {

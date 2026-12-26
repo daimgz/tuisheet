@@ -5,6 +5,9 @@
 #include "cell.h"
 #include "config.h"
 
+typedef void (*SheetFormulaRewriteFn)(void *ctx, int row, int col,
+                                      const char *before, const char *after);
+
 typedef struct {
 	Cell **buckets;
 	int nbuckets;
@@ -27,5 +30,17 @@ void sheet_set_cell_bg(Sheet *sheet, int row, int col, unsigned char red, unsign
 void sheet_clear_cell_bg(Sheet *sheet, int row, int col);
 void sheet_set_cell_fg(Sheet *sheet, int row, int col, unsigned char red, unsigned char green, unsigned char blue);
 void sheet_clear_cell_fg(Sheet *sheet, int row, int col);
+void sheet_remap_refs_outside_range(Sheet *sheet,
+                                    int src_row0, int src_col0,
+                                    int src_row1, int src_col1,
+                                    int dst_row0, int dst_col0,
+                                    SheetFormulaRewriteFn on_rewrite,
+                                    void *ctx);
+void sheet_remap_refs_row_map_outside_range(Sheet *sheet,
+                                            int row0, int row1,
+                                            int col0, int col1,
+                                            const int *row_map,
+                                            SheetFormulaRewriteFn on_rewrite,
+                                            void *ctx);
 
 #endif
