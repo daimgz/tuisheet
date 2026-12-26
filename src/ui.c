@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #define GRID_MOUSE_ROW 2
 
@@ -1681,16 +1682,155 @@ run_sort(UI *ui, const char *key_ref, const char *table_ref, int descending)
 	free(order);
 }
 
+static int
+command_target_range(UI *ui, char *argv[], int argc,
+                     int data_arg_count, int *row0, int *col0,
+                     int *row1, int *col1)
+{
+	if (argc > data_arg_count) {
+		const char *last = argv[argc - 1];
+		const char *end = NULL;
+		int row, col;
+
+		if (parse_range(last, row0, col0, row1, col1) == 0)
+			return argc - 1;
+		if (parse_cell_ref(last, &end, &row, &col) == 0 && end && *end == '\0') {
+			*row0 = *row1 = row;
+			*col0 = *col1 = col;
+			return argc - 1;
+		}
+	}
+	selection_bounds(ui, ui->mode == MODE_VISUAL,
+	                 row0, col0, row1, col1);
+	return argc;
+}
+
+static void
+run_rand(UI *ui, char *argv[], int argc)
+{
+	int row0, col0, row1, col1;
+	long min;
+	long max;
+	char *end1;
+	char *end2;
+	int arg_count;
+
+	if (argc < 3) {
+		set_status(ui, "error: use :rand min max [range]");
+		return;
+	}
+	min = strtol(argv[1], &end1, 10);
+	max = strtol(argv[2], &end2, 10);
+	if (*end1 != '\0' || *end2 != '\0' || min > max) {
+		set_status(ui, "error: use :rand min max [range]");
+		return;
+	}
+	arg_count = command_target_range(ui, argv, argc, 3,
+	                                 &row0, &col0, &row1, &col1);
+	(void)arg_count;
+	undo_begin(ui);
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++) {
+			long span = max - min + 1;
+			long value = min;
+
+			if (span > 0)
+				value += (long)(rand() % (int)span);
+			char text[32];
+			snprintf(text, sizeof(text), "%ld", value);
+			set_cell_input_recorded(ui, row, col, text);
+		}
+	}
+	undo_commit(ui);
+	set_status(ui, "");
+}
+
+static void
+run_fill(UI *ui, char *argv[], int argc)
+{
+	int row0, col0, row1, col1;
+	char *fill_value;
+	double start;
+	double step = 0.0;
+	char *end;
+	int arg_count;
+
+	if (argc < 2) {
+		set_status(ui, "error: use :fill value [step] [range]");
+		return;
+	}
+	fill_value = argv[1];
+	arg_count = command_target_range(ui, argv, argc, 2,
+	                                 &row0, &col0, &row1, &col1);
+	if (arg_count >= 3) {
+		step = strtod(argv[2], &end);
+		if (*end != '\0')
+			step = 0.0;
+	}
+	start = strtod(fill_value, &end);
+
+	undo_begin(ui);
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++) {
+			int position = (row - row0) * (col1 - col0 + 1) + (col - col0);
+			char text[EDITBUF_SIZE];
+
+			if (*end == '\0') {
+				double value = start + step * position;
+				char *dot;
+				snprintf(text, sizeof(text), "%.10g", value);
+				dot = strchr(text, ',');
+				if (dot)
+					*dot = '.';
+			} else if (fill_value[0] == '=') {
+				char adjusted[EDITBUF_SIZE];
+				formula_shift_refs(fill_value, adjusted, sizeof(adjusted),
+				                   row - row0, col - col0);
+				snprintf(text, sizeof(text), "%s", adjusted);
+			} else {
+				snprintf(text, sizeof(text), "%s", fill_value);
+			}
+			set_cell_input_recorded(ui, row, col, text);
+		}
+	}
+	undo_commit(ui);
+	set_status(ui, "");
+}
+
+static void
+run_today(UI *ui, char *argv[], int argc)
+{
+	int row0, col0, row1, col1;
+	char text[32];
+	time_t now = time(NULL);
+	struct tm *local = localtime(&now);
+
+	if (!local) {
+		set_status(ui, "error: cannot get current date");
+		return;
+	}
+	command_target_range(ui, argv, argc, 1, &row0, &col0, &row1, &col1);
+	snprintf(text, sizeof(text), "%04d-%02d-%02d",
+	         local->tm_year + 1900, local->tm_mon + 1, local->tm_mday);
+	undo_begin(ui);
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++)
+			set_cell_input_recorded(ui, row, col, text);
+	}
+	undo_commit(ui);
+	set_status(ui, "");
+}
+
 static void
 execute_command(UI *ui)
 {
 	char line[sizeof(ui->commandbuf)];
-	char *argv[4];
+	char *argv[8];
 	int argc;
 
 	command_history_add(ui, ui->commandbuf);
 	snprintf(line, sizeof(line), "%s", ui->commandbuf);
-	argc = command_split(line, argv, 4);
+	argc = command_split(line, argv, 8);
 
 	if (argc == 0) {
 		set_status(ui, "");
@@ -1857,6 +1997,12 @@ execute_command(UI *ui)
 		} else {
 			set_status(ui, "error: use :show row|col <range>");
 		}
+	} else if (strcmp(argv[0], "rand") == 0) {
+		run_rand(ui, argv, argc);
+	} else if (strcmp(argv[0], "fill") == 0) {
+		run_fill(ui, argv, argc);
+	} else if (strcmp(argv[0], "today") == 0) {
+		run_today(ui, argv, argc);
 	} else if (strcmp(argv[0], "sort") == 0) {
 		if (argc == 4 && strcmp(argv[1], "asc") == 0)
 			run_sort(ui, argv[2], argv[3], 0);
@@ -2694,6 +2840,7 @@ ui_init(UI *ui, Sheet *sheet, const char *file_path)
 	ui->anchor_col = 0;
 	ui->pending_command = 0;
 	ui->command_return_mode = MODE_NORMAL;
+	srand((unsigned int)time(NULL));
 	ui->running = 1;
 	edit_clear(ui);
 	command_clear(ui);
