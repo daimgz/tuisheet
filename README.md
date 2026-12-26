@@ -31,10 +31,11 @@ Legacy `.tsh` files are also loaded for compatibility. Saving without a file nam
 
 ## Modes
 
-- **Normal** (initial): arrows/Enter/Tab move the selection. `i` edits the cell (empty buffer), `e` edits the current cell content, `=` starts a formula in reference-pick mode, `v` enters Visual. `y` copies, `d` cuts, `p` pastes formulas/values normally, and `P` pastes literal displayed values. `/` searches, `n`/`N` next/prev match. `u` undo, `U` redo. `:` enters command mode. `c>`/`c<` changes current column width. `Ctrl-S` saves.
-- **Insert** (edit): only entered from Normal (`i` / `e` / `=`). `Enter` commits and moves down, `Tab` commits and moves right, `Esc` cancels and returns to Normal. `Shift+Tab` toggles `[INSERT:REF]` / `[INSERT:EDIT]`; in `[INSERT:EDIT]` auto reference pick is disabled so you can type literal characters such as `$` (press `Shift+Tab` again to pick a reference with arrows). Arrow keys move the text cursor and never activate reference pick by themselves; in `[INSERT:REF]` arrows pick cell references (Shift extends a range).
-- **Visual**: `v` anchors the selection; arrows extend it; `y`/`d` copy/cut the selection, and `p` pastes. Copy paste tiles the clipboard across the whole destination range and shifts relative formula references per tile; cut paste moves the copied block once. `/` searches; `:` runs commands on the selection; `Esc` returns to Normal.
-- **Command**: `:goto A1` moves the cursor, `:select A1:B2` creates a Visual selection, `:hide row 2:4` / `:hide col B:D` hide rows or columns, and `:show row 2:4` / `:show col B:D` restore them. Hide/show participate in Undo/Redo. `:sort asc|desc <key-range> <table-range>` sorts a table stably. `:bg #fff` / `:bg #ffffff` and `:fg #fff` set background/text colors for the current cell or Visual selection; `:bg none` / `:fg none` clear them. `:w`, `:q`, and `:wq` save and quit. `Esc` cancels. Up/Down browses command history.
+- **Normal** (initial): arrows/Enter/Tab move the selection; `Page Up`/`Page Down` move one visible page and `Shift+Page Up/Down` extends the selection. `i` edits the cell (empty buffer), `e` edits the current cell content, `=` starts a formula in reference-pick mode, `v` enters Visual, and `Shift+I` enters Rapid Entry. `y` copies, `d` cuts, `p` pastes formulas/values normally, and `P` pastes literal displayed values. `/` searches, `n`/`N` next/prev match. `u` undo, `U` redo. `:` enters command mode. `c>`/`c<` changes current column width. `Ctrl-S` saves, `Ctrl-Q` quits.
+- **Rapid**: entered from Normal with `Shift+I`. `[RAPID]` keeps the spreadsheet in continuous-entry mode; any printable key starts editing a cell, `Enter` confirms and moves down, `Tab` confirms and moves right, and `Esc` returns to Normal. An `Esc` inside Insert from Rapid cancels only the edit and returns to `[RAPID]`. Shift+arrows and Shift+Page Up/Down enter/extend Visual and return to Rapid when Visual closes.
+- **Insert** (edit): entered from Normal (`i` / `e` / `=`) or automatically in Rapid when typing. `Enter` commits and moves down, `Tab` commits and moves right, `Esc` cancels and returns to Normal or Rapid depending on the entry mode. `Shift+Tab` toggles `[INSERT:REF]` / `[INSERT:EDIT]`; in `[INSERT:EDIT]` auto reference pick is disabled so you can type literal characters such as `$` (press `Shift+Tab` again to pick a reference with arrows). In `[INSERT:REF]` arrows pick cell references and Shift+arrows extend ranges. Page Up/Down moves the reference point one page.
+- **Visual**: `v` or Shift+arrows anchors/extends the selection; arrows extend it and Page Up/Down move one page. `y`/`d` copy/cut the selection, `p` pastes formula/values, and `P` pastes literal values. Copy paste tiles the clipboard across the whole destination range and shifts relative formula references per tile; cut paste moves the copied block once. `/` searches; `:` runs commands on the selection; `Esc` returns to Normal or Rapid when Visual was entered from Rapid.
+- **Command**: `:goto A1` moves the cursor, `:select A1:B2` creates a Visual selection, `:hide row 2:4` / `:hide col B:D` hide rows or columns, and `:show row 2:4` / `:show col B:D` restore them. Hide/show participate in Undo/Redo. `:sort asc|desc <key-range> <table-range>` sorts a table stably. `Shift+Tab` toggles `[COMMAND]`/`[COMMAND:REF]`; in REF mode arrows and Shift+arrows select coordinates/ranges and Page Up/Down moves one page. Backspace deletes backward and Delete deletes forward. `:bg #fff` / `:bg #ffffff` and `:fg #fff` set background/text colors for the current cell or Visual selection; `:bg none` / `:fg none` clear them. `:w`, `:q`, and `:wq` save and quit. `Esc` cancels. Up/Down browses command history.
 
 The formula bar sits at the top, like in Excel:
 
@@ -42,13 +43,17 @@ The formula bar sits at the top, like in Excel:
  A1  fx =B2+10                                   [INSERT:EDIT]
 ```
 
-It shows the active cell, the full content (or raw formula), and the current mode.
+It shows the active cell or the normalized Visual range (`A1`, `A1:B3`, `A1:A30`), the full content (or raw formula), and the current mode when applicable.
 If the text is too long, it scrolls to keep the cursor visible.
+
+### Mouse
+
+Terminal mouse is supported with SGR mouse reporting. A click selects a cell; dragging selects a range. In `[INSERT:REF]` or `[COMMAND:REF]`, mouse press/drag updates the picked reference/range directly.
 
 ### `Esc` in Insert
 
 1. If you are picking a cell reference with arrows, `Esc` exits the reference pick and keeps editing.
-2. Otherwise `Esc` cancels the edit and returns to Normal.
+2. Otherwise `Esc` cancels the edit and returns to Normal, or to `[RAPID]` when the edit was started from Rapid Entry.
 
 `Ctrl-Q` quits (in edit mode it cancels the edit and quits).
 
@@ -58,6 +63,11 @@ If the text is too long, it scrolls to keep the cursor visible.
 - Range selection helpers with `:goto` and `:select`, plus Visual range commands for colors and copying.
 - Excel-like clipboard tiling: copy a block, select a larger destination range, and press `p` to repeat the block and adjust relative formula references for each tile. Cutting remains a single move.
 - Copy/cut/paste, styles, edits, and sorting participate in Undo/Redo.
+- Rapid Entry for continuous data input.
+- Mouse press/drag selection and REF picking.
+- Page Up/Down and Shift+Page navigation across Normal, Visual, Rapid, and REF modes.
+- Command REF mode with `[COMMAND]`/`[COMMAND:REF]` and range insertion.
+- Visual range coordinates shown in the formula bar.
 
 ## File format
 
@@ -68,7 +78,7 @@ Compact binary format (`.tsheet`), versioned, little-endian, sparse (only non-em
 - Hidden state: `u16 hidden-row count`, `u16 hidden-col count`, then hidden row indices (`u16`) and hidden column indices (`u8`)
 - Cells (repeated): `u16 row`, `u8 col`, `u8 flags`, `u16 len`, optional bg `rgb` (3 bytes), optional fg `rgb` (3 bytes), `len` bytes of raw cell input
 
-Version 1/2 files are still loaded.
+Legacy version 1/2/3 files are still loaded; hidden rows/columns are persisted in version 4.
 
 Only the raw input is stored (`123`, `text`, `=A1+B1`); values/dependencies are recalculated on load.
 
@@ -82,7 +92,7 @@ Only the raw input is stored (`123`, `text`, `=A1+B1`); values/dependencies are 
 - To add a function, implement a handler and register it in `FUNC_DEFS` in `src/formula_functions.c`.
 
 ## Current limitations (alpha)
-- No mouse support.
+- Terminal mouse support requires an SGR-mouse-capable terminal.
 - ASCII input only (no UTF-8).
 - The logical grid is bounded by `MAX_ROW`/`MAX_COL` in `config.h`, but only non-empty cells are stored.
 - No terminal resize handling (`SIGWINCH`) or TTY recovery signals (planned for beta).
