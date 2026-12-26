@@ -81,6 +81,20 @@ main(void)
 
 	sheet_init(&sheet);
 
+	sheet_set_input(&sheet, 0, 1, "name");
+	sheet_set_input(&sheet, 1, 1, "ana");
+	sheet_set_input(&sheet, 2, 1, "bob");
+	sheet_filter_set_range(&sheet, 0, 1, 2, 1);
+	sheet_filter_add(&sheet, 1, FILTER_CONTAINS, "ana");
+	sheet_filter_apply(&sheet);
+	if (!sheet_is_row_hidden(&sheet, 2)) {
+		printf("FAIL filter hides non-matching row\n");
+		failures++;
+	} else {
+		printf("OK   filter hides non-matching row\n");
+	}
+	sheet_filter_clear(&sheet);
+
 	if (sheet_is_row_hidden(&sheet, 3)) {
 		printf("FAIL hidden rows should start clear\n");
 		failures++;

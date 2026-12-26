@@ -4,6 +4,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
+#include <stdlib.h>
+#include <stdio.h>
 
 #define SHEET_BUCKETS       1024
 #define TARGETS_INIT_CAP    4
@@ -13,6 +16,75 @@
 #define HASH_ROW_MUL        131542391u
 #define HASH_COL_MUL        2654435761u
 #define REMAP_BUF_SIZE      512
+
+static int
+ascii_case_contains(const char *text, const char *needle)
+{
+	if (!text)
+		text = "";
+	if (!needle)
+		needle = "";
+	for (; *text; text++) {
+		const char *a = text;
+		const char *b = needle;
+		while (*a && *b && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
+			a++;
+			b++;
+		}
+		if (!*b)
+			return 1;
+	}
+	return needle[0] == '\0';
+}
+
+static int
+ascii_case_equal(const char *a, const char *b)
+{
+	if (!a)
+		a = "";
+	if (!b)
+		b = "";
+	while (*a && *b) {
+		if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
+			return 0;
+		a++;
+		b++;
+	}
+	return *a == *b;
+}
+
+static int
+ascii_case_starts(const char *text, const char *prefix)
+{
+	if (!text)
+		text = "";
+	if (!prefix)
+		prefix = "";
+	while (*text && *prefix) {
+		if (tolower((unsigned char)*text) != tolower((unsigned char)*prefix))
+			return 0;
+		text++;
+		prefix++;
+	}
+	return *prefix == '\0';
+}
+
+static int
+ascii_case_ends(const char *text, const char *suffix)
+{
+	size_t text_len;
+	size_t suffix_len;
+
+	if (!text)
+		text = "";
+	if (!suffix)
+		suffix = "";
+	text_len = strlen(text);
+	suffix_len = strlen(suffix);
+	if (suffix_len > text_len)
+		return 0;
+	return ascii_case_equal(text + text_len - suffix_len, suffix);
+}
 
 static unsigned int
 hash_rc(int row, int col)
@@ -38,6 +110,14 @@ sheet_init(Sheet *sheet)
 		sheet->row_hidden[row] = 0;
 	for (int col = 0; col <= MAX_COL; col++)
 		sheet->col_hidden[col] = 0;
+	sheet->filters.rules = NULL;
+	sheet->filters.rule_count = 0;
+	sheet->filters.rule_cap = 0;
+	sheet->filters.active = 0;
+	sheet->filters.row0 = 0;
+	sheet->filters.row1 = MAX_ROW;
+	sheet->filters.col0 = 0;
+	sheet->filters.col1 = MAX_COL;
 }
 
 int
@@ -111,6 +191,132 @@ sheet_clear_hidden_cols(Sheet *sheet)
 }
 
 void
+sheet_filter_clear(Sheet *sheet)
+{
+	if (!sheet)
+		return;
+	sheet->filters.rule_count = 0;
+	sheet->filters.active = 0;
+	for (int row = sheet->filters.row0; row <= sheet->filters.row1; row++)
+		sheet_set_row_hidden(sheet, row, 0);
+}
+
+int
+sheet_filter_add(Sheet *sheet, int col, FilterOp op, const char *value)
+{
+	FilterRule *rule;
+
+	if (!sheet || col < 0 || col > MAX_COL)
+		return -1;
+	if (sheet->filters.rule_count == sheet->filters.rule_cap) {
+		int new_cap = sheet->filters.rule_cap ? sheet->filters.rule_cap * 2 : 8;
+		sheet->filters.rules = erealloc(sheet->filters.rules,
+		                                (size_t)new_cap * sizeof(FilterRule));
+		sheet->filters.rule_cap = new_cap;
+	}
+	rule = &sheet->filters.rules[sheet->filters.rule_count++];
+	rule->col = col;
+	rule->op = op;
+	snprintf(rule->value, sizeof(rule->value), "%s", value ? value : "");
+	sheet->filters.active = 1;
+	return 0;
+}
+
+void
+sheet_filter_set_range(Sheet *sheet, int row0, int col0, int row1, int col1)
+{
+	if (!sheet)
+		return;
+	sheet->filters.row0 = MIN(MAX(row0, 0), MAX_ROW);
+	sheet->filters.row1 = MIN(MAX(row1, 0), MAX_ROW);
+	sheet->filters.col0 = MIN(MAX(col0, 0), MAX_COL);
+	sheet->filters.col1 = MIN(MAX(col1, 0), MAX_COL);
+	if (sheet->filters.row0 > sheet->filters.row1) {
+		int temp = sheet->filters.row0;
+		sheet->filters.row0 = sheet->filters.row1;
+		sheet->filters.row1 = temp;
+	}
+	if (sheet->filters.col0 > sheet->filters.col1) {
+		int temp = sheet->filters.col0;
+		sheet->filters.col0 = sheet->filters.col1;
+		sheet->filters.col1 = temp;
+	}
+}
+
+static int
+filter_rule_matches(const Sheet *sheet, int row, const FilterRule *rule)
+{
+	Cell *cell = sheet_get_cell((Sheet *)sheet, row, rule->col);
+	char display[128];
+	const char *text = cell ? cell_display(cell, display, sizeof(display)) : "";
+	char *end;
+	double number;
+	double target;
+
+	if (rule->op == FILTER_BLANK)
+		return !cell || cell->value.type == TYPE_EMPTY || text[0] == '\0';
+	if (rule->op == FILTER_NOT_BLANK)
+		return cell && cell->value.type != TYPE_EMPTY && text[0] != '\0';
+	if (rule->op == FILTER_CONTAINS)
+		return ascii_case_contains(text, rule->value);
+	if (rule->op == FILTER_STARTS)
+		return ascii_case_starts(text, rule->value);
+	if (rule->op == FILTER_ENDS)
+		return ascii_case_ends(text, rule->value);
+
+	if (cell && cell->value.type == TYPE_NUM) {
+		number = cell->value.num;
+		target = strtod(rule->value, &end);
+		if (end == rule->value)
+			return ascii_case_equal(text, rule->value) ||
+			       (rule->op == FILTER_NE && !ascii_case_equal(text, rule->value));
+		if (rule->op == FILTER_EQ)
+			return number == target;
+		if (rule->op == FILTER_NE)
+			return number != target;
+		if (rule->op == FILTER_GT)
+			return number > target;
+		if (rule->op == FILTER_LT)
+			return number < target;
+		if (rule->op == FILTER_GE)
+			return number >= target;
+		if (rule->op == FILTER_LE)
+			return number <= target;
+	}
+	if (rule->op == FILTER_EQ)
+		return ascii_case_equal(text, rule->value);
+	if (rule->op == FILTER_NE)
+		return !ascii_case_equal(text, rule->value);
+	return 0;
+}
+
+void
+sheet_filter_apply(Sheet *sheet)
+{
+	if (!sheet)
+		return;
+	for (int row = sheet->filters.row0; row <= sheet->filters.row1; row++) {
+		int visible = 1;
+
+		if (row == sheet->filters.row0)
+			continue;
+		for (int index = 0; index < sheet->filters.rule_count; index++) {
+			if (!filter_rule_matches(sheet, row, &sheet->filters.rules[index])) {
+				visible = 0;
+				break;
+			}
+		}
+		sheet_set_row_hidden(sheet, row, !visible);
+	}
+}
+
+int
+sheet_filter_rule_count(const Sheet *sheet)
+{
+	return sheet && sheet->filters.active ? sheet->filters.rule_count : 0;
+}
+
+void
 sheet_ensure_size(Sheet *sheet, int row, int col)
 {
 	if (row > sheet->max_row)
@@ -122,7 +328,13 @@ sheet_ensure_size(Sheet *sheet, int row, int col)
 void
 sheet_free(Sheet *sheet)
 {
-	if (!sheet || !sheet->buckets)
+	if (!sheet)
+		return;
+	free(sheet->filters.rules);
+	sheet->filters.rules = NULL;
+	sheet->filters.rule_count = 0;
+	sheet->filters.rule_cap = 0;
+	if (!sheet->buckets)
 		return;
 	for (int bucket = 0; bucket < sheet->nbuckets; bucket++) {
 		Cell *cell = sheet->buckets[bucket];
