@@ -17,6 +17,7 @@
 #define STYLE_MODE_NORMAL  "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
 #define STYLE_MODE_VISUAL  "\x1b[1m\x1b[48;2;125;75;180m\x1b[38;2;255;255;255m"
 #define STYLE_MODE_INSERT  "\x1b[1m\x1b[48;2;46;125;50m\x1b[38;2;255;255;255m"
+#define STYLE_MODE_RAPID   "\x1b[1m\x1b[48;2;238;145;28m\x1b[38;2;255;255;255m"
 #define STYLE_MODE_COMMAND "\x1b[1m\x1b[48;2;115;115;115m\x1b[38;2;255;255;255m"
 #define STYLE_RESET        "\x1b[0m"
 
@@ -115,6 +116,8 @@ mode_label(const UI *ui)
 		return ui->point_mode ? "[COMMAND:REF]" : "[COMMAND]";
 	if (ui->mode == MODE_SEARCH)
 		return "[SEARCH]";
+	if (ui->mode == MODE_RAPID)
+		return "[RAPID]";
 	return ui->point_mode ? "[INSERT:REF]" : "[INSERT:EDIT]";
 }
 
@@ -125,6 +128,8 @@ help_text(const UI *ui)
 
 	if (ui->status[0] != '\0')
 		return ui->status;
+	if (ui->mode == MODE_RAPID)
+		return " type to edit | Enter down | Tab right | Esc normal | Ctrl-S save | Ctrl-Q quit ";
 	if (ui->mode == MODE_NORMAL)
 		return " i insert | e edit | = formula(ref) | v visual | y copy | d cut | p paste | / search | n/N next | : cmd | Ctrl-S save | Ctrl-Q quit ";
 	if (ui->mode == MODE_VISUAL)
@@ -151,6 +156,8 @@ mode_style(const UI *ui)
 		return STYLE_MODE_VISUAL;
 	if (ui->mode == MODE_INSERT)
 		return STYLE_MODE_INSERT;
+	if (ui->mode == MODE_RAPID)
+		return STYLE_MODE_RAPID;
 	return STYLE_MODE_COMMAND;
 }
 

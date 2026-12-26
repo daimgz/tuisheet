@@ -177,6 +177,7 @@ static void
 enter_normal(UI *ui)
 {
 	ui->mode = MODE_NORMAL;
+	ui->rapid_entry = 0;
 	ui->pending_command = 0;
 	edit_clear(ui);
 }
@@ -184,10 +185,23 @@ enter_normal(UI *ui)
 static void
 enter_visual(UI *ui)
 {
+	ui->visual_return_mode = ui->mode;
 	ui->mode = MODE_VISUAL;
 	ui->anchor_row = ui->cur_row;
 	ui->anchor_col = ui->cur_col;
 	ui->pending_command = 0;
+	edit_clear(ui);
+}
+
+static void
+exit_visual(UI *ui)
+{
+	if (ui->visual_return_mode == MODE_RAPID) {
+		ui->mode = MODE_RAPID;
+		ui->rapid_entry = 1;
+	} else {
+		enter_normal(ui);
+	}
 	edit_clear(ui);
 }
 
@@ -820,13 +834,21 @@ commit_edit(UI *ui)
 	record_set_input(ui, ui->cur_row, ui->cur_col, before, after);
 	sheet_set_input(ui->sheet, ui->cur_row, ui->cur_col, ui->editbuf);
 	undo_commit(ui);
-	enter_normal(ui);
+	if (ui->rapid_entry) {
+		ui->mode = MODE_RAPID;
+		edit_clear(ui);
+	} else
+		enter_normal(ui);
 }
 
 static void
 cancel_edit(UI *ui)
 {
-	enter_normal(ui);
+	if (ui->rapid_entry) {
+		ui->mode = MODE_RAPID;
+		edit_clear(ui);
+	} else
+		enter_normal(ui);
 }
 
 
@@ -1158,6 +1180,17 @@ static void
 command_update_ref_pick(UI *ui)
 {
 	ref_pick_replace_command(ui);
+}
+
+static void
+command_delete(UI *ui)
+{
+	if (ui->command_cursor >= ui->command_len)
+		return;
+	memmove(ui->commandbuf + ui->command_cursor,
+	        ui->commandbuf + ui->command_cursor + 1,
+	        (size_t)(ui->command_len - ui->command_cursor));
+	ui->command_len--;
 }
 
 static void
@@ -1938,6 +1971,12 @@ handle_normal_key(UI *ui, Key *key)
 			return;
 		}
 
+		if (character == 'I') {
+			ui->mode = MODE_RAPID;
+			ui->rapid_entry = 1;
+			ui->pending_command = 0;
+			return;
+		}
 		if (character == 'c') {
 			ui->pending_command = 'c';
 			return;
@@ -2034,6 +2073,50 @@ handle_normal_key(UI *ui, Key *key)
 
 
 static void
+handle_rapid_key(UI *ui, Key *key)
+{
+	if (key->type == KEY_ESC) {
+		enter_normal(ui);
+		return;
+	}
+	if (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG) {
+		int row, col;
+		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {
+			ui->cur_row = row;
+			ui->cur_col = col;
+		}
+		return;
+	}
+	if (key->type == KEY_SHIFT_UP || key->type == KEY_SHIFT_DOWN ||
+	    key->type == KEY_SHIFT_LEFT || key->type == KEY_SHIFT_RIGHT) {
+		enter_visual(ui);
+		handle_shift_arrow(ui, key);
+		return;
+	}
+	if (key->type == KEY_ENTER) {
+		move_cur(ui, 1, 0);
+		return;
+	}
+	if (key->type == KEY_TAB) {
+		move_cur(ui, 0, 1);
+		return;
+	}
+	if (key->type == KEY_CHAR) {
+		char character = (char)key->ch;
+		char initial[2] = { character, '\0' };
+
+		begin_edit(ui, initial, 0);
+		return;
+	}
+	if (key->type == KEY_UP || key->type == KEY_DOWN ||
+	    key->type == KEY_LEFT || key->type == KEY_RIGHT) {
+		move_cur(ui,
+		         key->type == KEY_UP ? -1 : key->type == KEY_DOWN ? 1 : 0,
+		         key->type == KEY_LEFT ? -1 : key->type == KEY_RIGHT ? 1 : 0);
+	}
+}
+
+static void
 clear_selected_cells(UI *ui)
 {
 	int row_start;
@@ -2066,7 +2149,7 @@ handle_visual_key(UI *ui, Key *key)
 		return;
 	}
 	if (key->type == KEY_ESC) {
-		enter_normal(ui);
+		exit_visual(ui);
 		return;
 	}
 	if (key->type == KEY_CHAR && (char)key->ch == ':') {
@@ -2095,22 +2178,22 @@ handle_visual_key(UI *ui, Key *key)
 	}
 	if (key->type == KEY_CHAR && (char)key->ch == 'y') {
 		(void)copy_selection(ui, 0);
-		enter_normal(ui);
+		exit_visual(ui);
 		return;
 	}
 	if (key->type == KEY_CHAR && (char)key->ch == 'd') {
 		(void)copy_selection(ui, 1);
-		enter_normal(ui);
+		exit_visual(ui);
 		return;
 	}
 	if (key->type == KEY_CHAR && (char)key->ch == 'p') {
 		paste_clipboard(ui);
-		enter_normal(ui);
+		exit_visual(ui);
 		return;
 	}
 	if (key->type == KEY_DELETE || key->type == KEY_BACKSPACE) {
 		clear_selected_cells(ui);
-		enter_normal(ui);
+		exit_visual(ui);
 		return;
 	}
 	if (handle_shift_arrow(ui, key))
@@ -2196,6 +2279,15 @@ handle_command_key(UI *ui, Key *key)
 	case KEY_ENTER:
 		command_end_ref_pick(ui);
 		execute_command(ui);
+		break;
+	case KEY_DELETE:
+		if (ui->point_mode) {
+			ui->point_mode = 0;
+			ui->point_range = 0;
+		}
+		command_delete(ui);
+		ui->command_history_pos = ui->command_history_count;
+		ui->command_saved[0] = '\0';
 		break;
 	case KEY_BACKSPACE:
 		if (ui->point_mode) {
@@ -2482,6 +2574,9 @@ ui_run(UI *ui)
 			break;
 		case MODE_INSERT:
 			handle_insert_edit_key(ui, &key);
+			break;
+		case MODE_RAPID:
+			handle_rapid_key(ui, &key);
 			break;
 		}
 		render_ui(ui);

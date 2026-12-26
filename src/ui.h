@@ -69,7 +69,8 @@ typedef enum {
 	MODE_INSERT,
 	MODE_VISUAL,
 	MODE_COMMAND,
-	MODE_SEARCH
+	MODE_SEARCH,
+	MODE_RAPID
 } Mode;
 
 typedef struct {
@@ -128,6 +129,8 @@ typedef struct {
 
 	int rows;
 	int cols;
+	int rapid_entry;
+	Mode visual_return_mode;
 	int running;
 	const char *file_path;
 	char status[128];
