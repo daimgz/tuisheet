@@ -699,7 +699,6 @@ shift_iso_date(const char *literal, int days, char *output, size_t output_size)
 
 	if (!literal || sscanf(literal, "%d-%d-%d", &year, &month, &day) != 3)
 		return -1;
-	check = (char *)literal;
 	if (literal[4] != '-' || literal[7] != '-' || literal[10] != '\0')
 		return -1;
 	memset(&tm, 0, sizeof(tm));
