@@ -15,6 +15,8 @@ typedef struct {
 	int max_row;
 	int max_col;
 	unsigned char col_widths[MAX_COL + 1];
+	unsigned char row_hidden[MAX_ROW + 1];
+	unsigned char col_hidden[MAX_COL + 1];
 } Sheet;
 
 void sheet_init(Sheet *sheet);
@@ -30,6 +32,12 @@ void sheet_set_cell_bg(Sheet *sheet, int row, int col, unsigned char red, unsign
 void sheet_clear_cell_bg(Sheet *sheet, int row, int col);
 void sheet_set_cell_fg(Sheet *sheet, int row, int col, unsigned char red, unsigned char green, unsigned char blue);
 void sheet_clear_cell_fg(Sheet *sheet, int row, int col);
+void sheet_set_row_hidden(Sheet *sheet, int row, int hidden);
+int sheet_is_row_hidden(const Sheet *sheet, int row);
+void sheet_clear_hidden_rows(Sheet *sheet);
+void sheet_set_col_hidden(Sheet *sheet, int col, int hidden);
+int sheet_is_col_hidden(const Sheet *sheet, int col);
+void sheet_clear_hidden_cols(Sheet *sheet);
 void sheet_remap_refs_outside_range(Sheet *sheet,
                                     int src_row0, int src_col0,
                                     int src_row1, int src_col1,

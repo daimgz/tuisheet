@@ -34,6 +34,10 @@ sheet_init(Sheet *sheet)
 	sheet->max_col = 0;
 	for (int col = 0; col <= MAX_COL; col++)
 		sheet->col_widths[col] = (unsigned char)DEFAULT_COL_WIDTH;
+	for (int row = 0; row <= MAX_ROW; row++)
+		sheet->row_hidden[row] = 0;
+	for (int col = 0; col <= MAX_COL; col++)
+		sheet->col_hidden[col] = 0;
 }
 
 int
@@ -54,6 +58,56 @@ sheet_set_col_width(Sheet *sheet, int col, int width)
 	if (width > MAX_COL_WIDTH)
 		width = MAX_COL_WIDTH;
 	sheet->col_widths[col] = (unsigned char)width;
+}
+
+void
+sheet_set_row_hidden(Sheet *sheet, int row, int hidden)
+{
+	if (!sheet || row < 0 || row > MAX_ROW)
+		return;
+	sheet->row_hidden[row] = hidden ? 1 : 0;
+}
+
+int
+sheet_is_row_hidden(const Sheet *sheet, int row)
+{
+	if (!sheet || row < 0 || row > MAX_ROW)
+		return 0;
+	return sheet->row_hidden[row] != 0;
+}
+
+void
+sheet_clear_hidden_rows(Sheet *sheet)
+{
+	if (!sheet)
+		return;
+	for (int row = 0; row <= MAX_ROW; row++)
+		sheet->row_hidden[row] = 0;
+}
+
+void
+sheet_set_col_hidden(Sheet *sheet, int col, int hidden)
+{
+	if (!sheet || col < 0 || col > MAX_COL)
+		return;
+	sheet->col_hidden[col] = hidden ? 1 : 0;
+}
+
+int
+sheet_is_col_hidden(const Sheet *sheet, int col)
+{
+	if (!sheet || col < 0 || col > MAX_COL)
+		return 0;
+	return sheet->col_hidden[col] != 0;
+}
+
+void
+sheet_clear_hidden_cols(Sheet *sheet)
+{
+	if (!sheet)
+		return;
+	for (int col = 0; col <= MAX_COL; col++)
+		sheet->col_hidden[col] = 0;
 }
 
 void
