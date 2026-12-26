@@ -357,6 +357,69 @@ def main():
     run_session(clipboard_tiles)
     checks.append(("visual range tile paste", "20" in clipboard_tile_rows[0]))
 
+    show_hide_output = []
+
+    def show_hide(send, text, raw):
+        send(b"\x3a"), send(b"hide col E"), send(b"\r")
+        send(b"\x3a"), send(b"show col E"), send(b"\r")
+        send(b"\x3a"), send(b"hide row 2"), send(b"\r")
+        send(b"\x3a"), send(b"show row 2"), send(b"\r")
+        send(b"u")
+        send(b"U")
+        show_hide_output.append(text())
+        yield show_hide_output[-1]
+
+    run_session(show_hide)
+    checks.append(("show hide and undo redo",
+                   all("error: use :hide" not in output for output in show_hide_output) and
+                   all("error: use :show" not in output for output in show_hide_output)))
+
+    hidden_row_output = []
+
+    def hide_row(send, text, raw):
+        send(b"\x3a"), send(b"hide row 2:3"), send(b"\r")
+        hidden_row_output.append(text())
+        yield hidden_row_output[-1]
+
+    run_session(hide_row)
+    checks.append(("hide row command",
+                   "error: use :hide row|col <range>" not in hidden_row_output[0]))
+
+    hidden_col_output = []
+
+    def hide_column(send, text, raw):
+        send(b"\x3a"), send(b"hide col B:B"), send(b"\r")
+        hidden_col_output.append(text())
+        yield hidden_col_output[-1]
+
+    run_session(hide_column)
+    checks.append(("hide column command",
+                   "error: use :hide col <range>" not in hidden_col_output[0]))
+
+    def hide_column_header(send, text, raw):
+        send(b"i"), send(b"100"), send(b"\r")
+        send(b"\x1b[A"), send(b"\x1b[C")
+        send(b"i"), send(b"200"), send(b"\r")
+        send(b"\x1b[A"), send(b"\x1b[C")
+        send(b"i"), send(b"300"), send(b"\r")
+        send(b"\x1b[A"), send(b"\x3a"), send(b"hide col B"), send(b"\r")
+        yield text()
+
+    header_output, _ = run_session(hide_column_header)
+    header_frame = rendered_rows(header_output).get(1, "")
+    checks.append(("hidden column header omitted",
+                   "B" not in header_frame or header_frame.count("B") == 0))
+
+    hidden_col_cases = []
+    for command in (b"hide col E", b"hide col e:g"):
+        def hide_column_case(send, text, raw, command=command):
+            send(b"\x3a"), send(command), send(b"\r")
+            hidden_col_cases.append(text())
+            yield hidden_col_cases[-1]
+        run_session(hide_column_case)
+    checks.append(("hide single/lowercase column range",
+                   all("error: use :hide" not in output for output in hidden_col_cases)))
+
     loaded_rows = []
     _, loaded_text = run_session_with_file(text_path, lambda send, text, raw: iter([
         send(b"\x1b[C"),  # move to B1

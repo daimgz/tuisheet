@@ -81,6 +81,50 @@ main(void)
 
 	sheet_init(&sheet);
 
+	if (sheet_is_row_hidden(&sheet, 3)) {
+		printf("FAIL hidden rows should start clear\n");
+		failures++;
+	} else {
+		printf("OK   hidden rows start clear\n");
+	}
+	sheet_set_row_hidden(&sheet, 3, 1);
+	if (!sheet_is_row_hidden(&sheet, 3)) {
+		printf("FAIL set row hidden\n");
+		failures++;
+	} else {
+		printf("OK   set row hidden\n");
+	}
+	sheet_clear_hidden_rows(&sheet);
+	if (sheet_is_row_hidden(&sheet, 3)) {
+		printf("FAIL clear hidden rows\n");
+		failures++;
+	} else {
+		printf("OK   clear hidden rows\n");
+	}
+
+	if (sheet_is_col_hidden(&sheet, 2)) {
+		printf("FAIL hidden cols should start clear\n");
+		failures++;
+	} else {
+		printf("OK   hidden cols start clear\n");
+	}
+	sheet_set_col_hidden(&sheet, 2, 1);
+	if (!sheet_is_col_hidden(&sheet, 2)) {
+		printf("FAIL set col hidden\n");
+		failures++;
+	} else {
+		printf("OK   set col hidden\n");
+	}
+	sheet_clear_hidden_cols(&sheet);
+	if (sheet_is_col_hidden(&sheet, 2)) {
+		printf("FAIL clear hidden cols\n");
+		failures++;
+	} else {
+		printf("OK   clear hidden cols\n");
+	}
+	sheet_set_col_hidden(&sheet, -1, 1);
+	sheet_set_col_hidden(&sheet, MAX_COL + 1, 1);
+
 	sheet_set_input(&sheet, 0, 0, "hola");
 	cell = sheet_get_cell(&sheet, 0, 0);
 	if (!cell || cell->value.type != TYPE_TEXT || cell->value.text != NULL ||

@@ -21,20 +21,20 @@ make clean all
 ## Usage
 
 ```sh
-./tuisheet [file.tsh]
+./tuisheet [file.tsheet]
 ./tuisheet --help
 ./tuisheet --version
 ```
 
-If `file.tsh` exists, it is loaded on startup. `Ctrl-S` saves to that file.
-Saving without a file name shows an error (no prompt).
+If `file.tsheet` exists, it is loaded on startup. `Ctrl-S` saves to that file.
+Legacy `.tsh` files are also loaded for compatibility. Saving without a file name shows an error (no prompt).
 
 ## Modes
 
 - **Normal** (initial): arrows/Enter/Tab move the selection. `i` edits the cell (empty buffer), `e` edits the current cell content, `=` starts a formula in reference-pick mode, `v` enters Visual. `y` copies, `d` cuts, `p` pastes. `/` searches, `n`/`N` next/prev match. `u` undo, `U` redo. `:` enters command mode. `c>`/`c<` changes current column width. `Ctrl-S` saves.
 - **Insert** (edit): only entered from Normal (`i` / `e` / `=`). `Enter` commits and moves down, `Tab` commits and moves right, `Esc` cancels and returns to Normal. `Shift+Tab` toggles `[INSERT:REF]` / `[INSERT:EDIT]`; in `[INSERT:EDIT]` auto reference pick is disabled so you can type literal characters such as `$` (press `Shift+Tab` again to pick a reference with arrows). Arrow keys move the text cursor and never activate reference pick by themselves; in `[INSERT:REF]` arrows pick cell references (Shift extends a range).
 - **Visual**: `v` anchors the selection; arrows extend it; `y`/`d` copy/cut the selection, and `p` pastes. Copy paste tiles the clipboard across the whole destination range and shifts relative formula references per tile; cut paste moves the copied block once. `/` searches; `:` runs commands on the selection; `Esc` returns to Normal.
-- **Command**: `:goto A1`, `:select A1:B2`, `:sort asc|desc <key-range> <table-range>`, `:bg #fff` / `:bg #ffffff`, and `:fg #fff` set the current cell or visual selection. `:bg none` / `:fg none` clears it. `:w`, `:q`, and `:wq` save/load lifecycle commands are available; `Esc` cancels. Up/Down browses command history.
+- **Command**: `:goto A1` moves the cursor, `:select A1:B2` creates a Visual selection, `:hide row 2:4` / `:hide col B:D` hide rows or columns, and `:show row 2:4` / `:show col B:D` restore them. Hide/show participate in Undo/Redo. `:sort asc|desc <key-range> <table-range>` sorts a table stably. `:bg #fff` / `:bg #ffffff` and `:fg #fff` set background/text colors for the current cell or Visual selection; `:bg none` / `:fg none` clear them. `:w`, `:q`, and `:wq` save and quit. `Esc` cancels. Up/Down browses command history.
 
 The formula bar sits at the top, like in Excel:
 
@@ -52,9 +52,16 @@ If the text is too long, it scrolls to keep the cursor visible.
 
 `Ctrl-Q` quits (in edit mode it cancels the edit and quits).
 
+## Recent features
+
+- Stable row sorting with `:sort asc|desc <key-range> <table-range>`; the key must be one column inside the table. Styles move with rows and formulas are remapped to keep references correct.
+- Range selection helpers with `:goto` and `:select`, plus Visual range commands for colors and copying.
+- Excel-like clipboard tiling: copy a block, select a larger destination range, and press `p` to repeat the block and adjust relative formula references for each tile. Cutting remains a single move.
+- Copy/cut/paste, styles, edits, and sorting participate in Undo/Redo.
+
 ## File format
 
-Compact binary format (`.tsh`), versioned, little-endian, sparse (only non-empty cells):
+Compact binary format (`.tsheet`), versioned, little-endian, sparse (only non-empty cells). Legacy `.tsh` files remain load-compatible:
 
 - Header: magic `TSH1` (4 bytes) + version `3` (1 byte)
 - Column widths: `u16 count`, then `count` records of (`u8 col`, `u8 width`) for non-default columns
