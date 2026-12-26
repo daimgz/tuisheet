@@ -1105,10 +1105,11 @@ execute_command(UI *ui)
 {
 	char command_name[16];
 	char argument[32];
+	char extra[2];
 	int matched;
 
 	command_history_add(ui, ui->commandbuf);
-	matched = sscanf(ui->commandbuf, "%15s %31s", command_name, argument);
+	matched = sscanf(ui->commandbuf, "%15s %31s %1s", command_name, argument, extra);
 	if (matched >= 1 && strcmp(command_name, "bg") == 0) {
 		unsigned char red;
 		unsigned char green;
@@ -1136,6 +1137,19 @@ execute_command(UI *ui)
 			set_status(ui, "");
 		} else {
 			set_status(ui, "error: use :fg #rgb, #rrggbb, or none");
+		}
+	} else if (matched >= 1 && strcmp(command_name, "goto") == 0) {
+		const char *end = NULL;
+		int row;
+		int col;
+
+		if (matched == 2 && parse_cell_ref(argument, &end, &row, &col) == 0 &&
+		    end && *end == '\0') {
+			ui->cur_row = row;
+			ui->cur_col = col;
+			set_status(ui, "");
+		} else {
+			set_status(ui, "error: use :goto A1");
 		}
 	} else if (ui->commandbuf[0] != '\0') {
 		set_status(ui, "error: unknown command");
