@@ -431,24 +431,91 @@ clipboard_capture_cell(ClipboardCell *dest, const Cell *src)
 	dest->style = cell_style(src);
 }
 
+static const char *
+cell_formula_text(const Cell *cell)
+{
+	return (cell && cell->formula) ? cell->formula : NULL;
+}
+
+static void
+selection_bounds(const UI *ui, int use_visual, int *row0, int *col0,
+                 int *row1, int *col1)
+{
+	if (use_visual) {
+		*row0 = MIN(ui->anchor_row, ui->cur_row);
+		*row1 = MAX(ui->anchor_row, ui->cur_row);
+		*col0 = MIN(ui->anchor_col, ui->cur_col);
+		*col1 = MAX(ui->anchor_col, ui->cur_col);
+		return;
+	}
+	*row0 = ui->cur_row;
+	*row1 = ui->cur_row;
+	*col0 = ui->cur_col;
+	*col1 = ui->cur_col;
+}
+
+static void
+apply_style_recorded(UI *ui, int row, int col, const CellStyle *style)
+{
+	Cell *cell = sheet_get_cell(ui->sheet, row, col);
+
+	record_set_bg(ui, row, col, cell, style->has_bg,
+	              style->bg_red, style->bg_green, style->bg_blue);
+	if (style->has_bg)
+		sheet_set_cell_bg(ui->sheet, row, col,
+		                  style->bg_red, style->bg_green, style->bg_blue);
+	else
+		sheet_clear_cell_bg(ui->sheet, row, col);
+
+	cell = sheet_get_cell(ui->sheet, row, col);
+	record_set_fg(ui, row, col, cell, style->has_fg,
+	              style->fg_red, style->fg_green, style->fg_blue);
+	if (style->has_fg)
+		sheet_set_cell_fg(ui->sheet, row, col,
+		                  style->fg_red, style->fg_green, style->fg_blue);
+	else
+		sheet_clear_cell_fg(ui->sheet, row, col);
+}
+
+static void
+set_cell_input_recorded(UI *ui, int row, int col, const char *after)
+{
+	Cell *cell = sheet_get_cell(ui->sheet, row, col);
+
+	record_set_input(ui, row, col, cell_formula_text(cell), after);
+	sheet_set_input(ui->sheet, row, col, after ? after : "");
+}
+
+static void
+set_cell_recorded(UI *ui, int row, int col, const char *after,
+                  const CellStyle *style)
+{
+	set_cell_input_recorded(ui, row, col, after);
+	apply_style_recorded(ui, row, col, style);
+}
+
+static void
+clear_cell_recorded(UI *ui, int row, int col)
+{
+	static const CellStyle empty_style = { 0 };
+
+	set_cell_recorded(ui, row, col, NULL, &empty_style);
+}
+
 static int
 copy_selection(UI *ui, int cut_mode)
 {
-	int row_start = MIN(ui->anchor_row, ui->cur_row);
-	int row_end = MAX(ui->anchor_row, ui->cur_row);
-	int col_start = MIN(ui->anchor_col, ui->cur_col);
-	int col_end = MAX(ui->anchor_col, ui->cur_col);
-	int rows = row_end - row_start + 1;
-	int cols = col_end - col_start + 1;
+	int row_start;
+	int row_end;
+	int col_start;
+	int col_end;
+	int rows;
+	int cols;
 
-	if (ui->mode != MODE_VISUAL) {
-		row_start = ui->cur_row;
-		row_end = ui->cur_row;
-		col_start = ui->cur_col;
-		col_end = ui->cur_col;
-		rows = 1;
-		cols = 1;
-	}
+	selection_bounds(ui, ui->mode == MODE_VISUAL, &row_start, &col_start,
+	                 &row_end, &col_end);
+	rows = row_end - row_start + 1;
+	cols = col_end - col_start + 1;
 	if (rows > CLIPBOARD_MAX_ROWS || cols > CLIPBOARD_MAX_COLS) {
 		set_status(ui, "error: selection too large to copy");
 		return -1;
@@ -476,8 +543,6 @@ static void
 apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
                      int row_delta, int col_delta, int shift_refs)
 {
-	Cell *before = sheet_get_cell(ui->sheet, row, col);
-	const char *before_text = (before && before->formula) ? before->formula : NULL;
 	char adjusted[EDITBUF_SIZE];
 	const char *after_text = src->formula;
 
@@ -485,43 +550,16 @@ apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
 		formula_shift_refs(src->formula, adjusted, sizeof(adjusted), row_delta, col_delta);
 		after_text = adjusted;
 	}
-
-	record_set_input(ui, row, col, before_text, after_text);
-	sheet_set_input(ui->sheet, row, col, after_text ? after_text : "");
-
-	before = sheet_get_cell(ui->sheet, row, col);
-	record_set_bg(ui, row, col, before, src->style.has_bg,
-	              src->style.bg_red, src->style.bg_green, src->style.bg_blue);
-	if (src->style.has_bg)
-		sheet_set_cell_bg(ui->sheet, row, col,
-		                  src->style.bg_red, src->style.bg_green, src->style.bg_blue);
-	else
-		sheet_clear_cell_bg(ui->sheet, row, col);
-
-	before = sheet_get_cell(ui->sheet, row, col);
-	record_set_fg(ui, row, col, before, src->style.has_fg,
-	              src->style.fg_red, src->style.fg_green, src->style.fg_blue);
-	if (src->style.has_fg)
-		sheet_set_cell_fg(ui->sheet, row, col,
-		                  src->style.fg_red, src->style.fg_green, src->style.fg_blue);
-	else
-		sheet_clear_cell_fg(ui->sheet, row, col);
+	set_cell_recorded(ui, row, col, after_text, &src->style);
 }
 
 static void
-clear_cell_recorded(UI *ui, int row, int col)
+record_move_ref_rewrite(void *ctx, int row, int col,
+                        const char *before, const char *after)
 {
-	Cell *cell = sheet_get_cell(ui->sheet, row, col);
-	const char *before = (cell && cell->formula) ? cell->formula : NULL;
+	UI *ui = ctx;
 
-	record_set_input(ui, row, col, before, NULL);
-	sheet_set_input(ui->sheet, row, col, "");
-	cell = sheet_get_cell(ui->sheet, row, col);
-	record_set_bg(ui, row, col, cell, 0, 0, 0, 0);
-	sheet_clear_cell_bg(ui->sheet, row, col);
-	cell = sheet_get_cell(ui->sheet, row, col);
-	record_set_fg(ui, row, col, cell, 0, 0, 0, 0);
-	sheet_clear_cell_fg(ui->sheet, row, col);
+	record_set_input(ui, row, col, before, after);
 }
 
 static void
@@ -529,49 +567,43 @@ remap_sheet_refs_for_move(UI *ui,
                           int src_row0, int src_col0, int src_row1, int src_col1,
                           int dst_row0, int dst_col0)
 {
-	for (int bucket = 0; bucket < ui->sheet->nbuckets; bucket++) {
-		for (Cell *cell = ui->sheet->buckets[bucket]; cell; cell = cell->next) {
-			char remapped[EDITBUF_SIZE];
-			const char *before;
-
-			if (!cell->formula || cell->formula[0] != '=')
-				continue;
-			/* skip cells inside source range (they will be cleared/moved) */
-			if (cell->row >= src_row0 && cell->row <= src_row1 &&
-			    cell->col >= src_col0 && cell->col <= src_col1)
-				continue;
-			formula_remap_refs(cell->formula, remapped, sizeof(remapped),
-			                   src_row0, src_col0, src_row1, src_col1,
-			                   dst_row0, dst_col0);
-			if (strcmp(remapped, cell->formula) == 0)
-				continue;
-			before = cell->formula;
-			record_set_input(ui, cell->row, cell->col, before, remapped);
-			sheet_set_input(ui->sheet, cell->row, cell->col, remapped);
-		}
-	}
+	sheet_remap_refs_outside_range(ui->sheet,
+	                               src_row0, src_col0, src_row1, src_col1,
+	                               dst_row0, dst_col0,
+	                               record_move_ref_rewrite, ui);
 }
 
 static void
 paste_clipboard(UI *ui)
 {
-	int dest_row = ui->cur_row;
-	int dest_col = ui->cur_col;
-	int row_delta;
-	int col_delta;
+	int paste_row0 = ui->cur_row;
+	int paste_col0 = ui->cur_col;
+	int paste_row1;
+	int paste_col1;
 
 	if (!ui->clipboard.valid) {
 		set_status(ui, "clipboard empty");
 		return;
 	}
-	if (dest_row + ui->clipboard.rows - 1 > MAX_ROW ||
-	    dest_col + ui->clipboard.cols - 1 > MAX_COL) {
+
+	if (ui->mode == MODE_VISUAL) {
+		selection_bounds(ui, 1, &paste_row0, &paste_col0, &paste_row1, &paste_col1);
+		/* A cut is a single move; a copy tiles to fill the selected range. */
+		if (!ui->clipboard.cut &&
+		    (paste_row1 - paste_row0 + 1 < ui->clipboard.rows ||
+		     paste_col1 - paste_col0 + 1 < ui->clipboard.cols)) {
+			set_status(ui, "error: selection smaller than clipboard");
+			return;
+		}
+	} else {
+		paste_row1 = paste_row0 + ui->clipboard.rows - 1;
+		paste_col1 = paste_col0 + ui->clipboard.cols - 1;
+	}
+
+	if (paste_row1 > MAX_ROW || paste_col1 > MAX_COL) {
 		set_status(ui, "error: paste out of range");
 		return;
 	}
-
-	row_delta = dest_row - ui->clipboard.src_row;
-	col_delta = dest_col - ui->clipboard.src_col;
 
 	undo_begin(ui);
 	if (ui->clipboard.cut) {
@@ -582,7 +614,7 @@ paste_clipboard(UI *ui)
 
 		/* Remap external formulas that reference the moved range. */
 		remap_sheet_refs_for_move(ui, src_row0, src_col0, src_row1, src_col1,
-		                          dest_row, dest_col);
+		                          paste_row0, paste_col0);
 
 		/* Clear source cells (move). */
 		for (int row = 0; row < ui->clipboard.rows; row++) {
@@ -599,24 +631,41 @@ paste_clipboard(UI *ui)
 				if (temp.formula && temp.formula[0] == '=') {
 					formula_remap_refs(temp.formula, remapped, sizeof(remapped),
 					                   src_row0, src_col0, src_row1, src_col1,
-					                   dest_row, dest_col);
+					                   paste_row0, paste_col0);
 					temp.formula = remapped;
 				}
-				apply_clipboard_cell(ui, dest_row + row, dest_col + col,
+				apply_clipboard_cell(ui, paste_row0 + row, paste_col0 + col,
 				                     &temp, 0, 0, 0);
 			}
 		}
 		ui->clipboard.cut = 0;
 	} else {
-		/* Copy: shift relative refs by destination offset. */
-		for (int row = 0; row < ui->clipboard.rows; row++) {
-			for (int col = 0; col < ui->clipboard.cols; col++) {
-				apply_clipboard_cell(ui, dest_row + row, dest_col + col,
-				                     &ui->clipboard.cells[row * ui->clipboard.cols + col],
-				                     row_delta, col_delta, 1);
+		/* Copy: tile clipboard over the destination, shifting relative refs per tile. */
+		for (int tile_row = paste_row0; tile_row <= paste_row1;
+		     tile_row += ui->clipboard.rows) {
+			int row_delta = tile_row - ui->clipboard.src_row;
+			int row_end = MIN(tile_row + ui->clipboard.rows - 1, paste_row1);
+
+			for (int tile_col = paste_col0; tile_col <= paste_col1;
+			     tile_col += ui->clipboard.cols) {
+				int col_delta = tile_col - ui->clipboard.src_col;
+				int col_end = MIN(tile_col + ui->clipboard.cols - 1, paste_col1);
+
+				for (int row = tile_row; row <= row_end; row++) {
+					for (int col = tile_col; col <= col_end; col++) {
+						int index = (row - tile_row) * ui->clipboard.cols +
+						            (col - tile_col);
+
+						apply_clipboard_cell(ui, row, col,
+						                     &ui->clipboard.cells[index],
+						                     row_delta, col_delta, 1);
+					}
+				}
 			}
 		}
 	}
+	ui->cur_row = paste_row0;
+	ui->cur_col = paste_col0;
 	undo_commit(ui);
 }
 
@@ -634,7 +683,7 @@ static void
 commit_edit(UI *ui)
 {
 	Cell *cell = sheet_get_cell(ui->sheet, ui->cur_row, ui->cur_col);
-	const char *before = (cell && cell->formula) ? cell->formula : NULL;
+	const char *before = cell_formula_text(cell);
 	const char *after = ui->editbuf[0] != '\0' ? ui->editbuf : NULL;
 
 	undo_begin(ui);
@@ -993,110 +1042,37 @@ parse_hex_color(const char *text, unsigned char *red, unsigned char *green,
 }
 
 static void
-apply_bg_to_selection(UI *ui, unsigned char red, unsigned char green,
-                      unsigned char blue)
+apply_style_to_selection(UI *ui, int is_bg, int has_color,
+                         unsigned char red, unsigned char green,
+                         unsigned char blue)
 {
-	int row_start = ui->cur_row;
-	int row_end = ui->cur_row;
-	int col_start = ui->cur_col;
-	int col_end = ui->cur_col;
+	int row_start;
+	int row_end;
+	int col_start;
+	int col_end;
 
-	if (ui->command_return_mode == MODE_VISUAL) {
-		row_start = MIN(ui->anchor_row, ui->cur_row);
-		row_end = MAX(ui->anchor_row, ui->cur_row);
-		col_start = MIN(ui->anchor_col, ui->cur_col);
-		col_end = MAX(ui->anchor_col, ui->cur_col);
-	}
-
+	selection_bounds(ui, ui->command_return_mode == MODE_VISUAL,
+	                 &row_start, &col_start, &row_end, &col_end);
 	undo_begin(ui);
 	for (int row = row_start; row <= row_end; row++) {
 		for (int col = col_start; col <= col_end; col++) {
 			Cell *cell = sheet_get_cell(ui->sheet, row, col);
 
-			record_set_bg(ui, row, col, cell, 1, red, green, blue);
-			sheet_set_cell_bg(ui->sheet, row, col, red, green, blue);
-		}
-	}
-	undo_commit(ui);
-}
-
-static void
-clear_bg_from_selection(UI *ui)
-{
-	int row_start = ui->cur_row;
-	int row_end = ui->cur_row;
-	int col_start = ui->cur_col;
-	int col_end = ui->cur_col;
-
-	if (ui->command_return_mode == MODE_VISUAL) {
-		row_start = MIN(ui->anchor_row, ui->cur_row);
-		row_end = MAX(ui->anchor_row, ui->cur_row);
-		col_start = MIN(ui->anchor_col, ui->cur_col);
-		col_end = MAX(ui->anchor_col, ui->cur_col);
-	}
-
-	undo_begin(ui);
-	for (int row = row_start; row <= row_end; row++) {
-		for (int col = col_start; col <= col_end; col++) {
-			Cell *cell = sheet_get_cell(ui->sheet, row, col);
-
-			record_set_bg(ui, row, col, cell, 0, 0, 0, 0);
-			sheet_clear_cell_bg(ui->sheet, row, col);
-		}
-	}
-	undo_commit(ui);
-}
-
-static void
-apply_fg_to_selection(UI *ui, unsigned char red, unsigned char green,
-                      unsigned char blue)
-{
-	int row_start = ui->cur_row;
-	int row_end = ui->cur_row;
-	int col_start = ui->cur_col;
-	int col_end = ui->cur_col;
-
-	if (ui->command_return_mode == MODE_VISUAL) {
-		row_start = MIN(ui->anchor_row, ui->cur_row);
-		row_end = MAX(ui->anchor_row, ui->cur_row);
-		col_start = MIN(ui->anchor_col, ui->cur_col);
-		col_end = MAX(ui->anchor_col, ui->cur_col);
-	}
-
-	undo_begin(ui);
-	for (int row = row_start; row <= row_end; row++) {
-		for (int col = col_start; col <= col_end; col++) {
-			Cell *cell = sheet_get_cell(ui->sheet, row, col);
-
-			record_set_fg(ui, row, col, cell, 1, red, green, blue);
-			sheet_set_cell_fg(ui->sheet, row, col, red, green, blue);
-		}
-	}
-	undo_commit(ui);
-}
-
-static void
-clear_fg_from_selection(UI *ui)
-{
-	int row_start = ui->cur_row;
-	int row_end = ui->cur_row;
-	int col_start = ui->cur_col;
-	int col_end = ui->cur_col;
-
-	if (ui->command_return_mode == MODE_VISUAL) {
-		row_start = MIN(ui->anchor_row, ui->cur_row);
-		row_end = MAX(ui->anchor_row, ui->cur_row);
-		col_start = MIN(ui->anchor_col, ui->cur_col);
-		col_end = MAX(ui->anchor_col, ui->cur_col);
-	}
-
-	undo_begin(ui);
-	for (int row = row_start; row <= row_end; row++) {
-		for (int col = col_start; col <= col_end; col++) {
-			Cell *cell = sheet_get_cell(ui->sheet, row, col);
-
-			record_set_fg(ui, row, col, cell, 0, 0, 0, 0);
-			sheet_clear_cell_fg(ui->sheet, row, col);
+			if (is_bg) {
+				record_set_bg(ui, row, col, cell, has_color ? 1 : 0,
+				              red, green, blue);
+				if (has_color)
+					sheet_set_cell_bg(ui->sheet, row, col, red, green, blue);
+				else
+					sheet_clear_cell_bg(ui->sheet, row, col);
+			} else {
+				record_set_fg(ui, row, col, cell, has_color ? 1 : 0,
+				              red, green, blue);
+				if (has_color)
+					sheet_set_cell_fg(ui->sheet, row, col, red, green, blue);
+				else
+					sheet_clear_cell_fg(ui->sheet, row, col);
+			}
 		}
 	}
 	undo_commit(ui);
@@ -1135,6 +1111,203 @@ select_range(UI *ui, int row0, int col0, int row1, int col1)
 	ui->command_return_mode = MODE_VISUAL;
 }
 
+typedef struct {
+	int row;
+	int original;
+} SortRow;
+
+static int
+ascii_casecmp(const char *a, const char *b)
+{
+	unsigned char ca;
+	unsigned char cb;
+
+	if (!a)
+		a = "";
+	if (!b)
+		b = "";
+	while (*a && *b) {
+		ca = (unsigned char)*a++;
+		cb = (unsigned char)*b++;
+		if (ca >= 'A' && ca <= 'Z')
+			ca = (unsigned char)(ca - 'A' + 'a');
+		if (cb >= 'A' && cb <= 'Z')
+			cb = (unsigned char)(cb - 'A' + 'a');
+		if (ca != cb)
+			return (ca < cb) ? -1 : 1;
+	}
+	if (*a == *b)
+		return 0;
+	return *a ? 1 : -1;
+}
+
+static int
+sort_key_rank(const Cell *cell, int *is_error)
+{
+	*is_error = 0;
+	if (!cell || cell->value.type == TYPE_EMPTY)
+		return 3; /* blanks last */
+	if (cell->value.type == TYPE_NUM)
+		return 0;
+	if (cell->value.type == TYPE_TEXT)
+		return 1;
+	if (cell->value.type == TYPE_ERR) {
+		*is_error = 1;
+		return 2;
+	}
+	return 3;
+}
+
+static int
+compare_sort_rows(const Sheet *sheet, int row_a, int row_b, int key_col,
+                  int descending)
+{
+	Cell *ca = sheet_get_cell((Sheet *)sheet, row_a, key_col);
+	Cell *cb = sheet_get_cell((Sheet *)sheet, row_b, key_col);
+	int err_a = 0;
+	int err_b = 0;
+	int rank_a = sort_key_rank(ca, &err_a);
+	int rank_b = sort_key_rank(cb, &err_b);
+	int cmp = 0;
+
+	if (rank_a != rank_b)
+		cmp = (rank_a < rank_b) ? -1 : 1;
+	else if (rank_a == 0) {
+		double na = ca ? ca->value.num : 0.0;
+		double nb = cb ? cb->value.num : 0.0;
+		if (na < nb)
+			cmp = -1;
+		else if (na > nb)
+			cmp = 1;
+	} else if (rank_a == 1) {
+		const char *ta = (ca && ca->value.text) ? ca->value.text : cell_formula_text(ca);
+		const char *tb = (cb && cb->value.text) ? cb->value.text : cell_formula_text(cb);
+		cmp = ascii_casecmp(ta ? ta : "", tb ? tb : "");
+	} else if (rank_a == 2) {
+		const char *ea = err_code_text(ca ? ca->value.error : ERR_GENERIC);
+		const char *eb = err_code_text(cb ? cb->value.error : ERR_GENERIC);
+		cmp = ascii_casecmp(ea, eb);
+	}
+
+	if (descending && rank_a != 3)
+		cmp = -cmp;
+	return cmp;
+}
+
+static void
+sort_rows_stable(SortRow *rows, int count, const Sheet *sheet, int key_col,
+                 int descending)
+{
+	/* insertion sort: stable, simple, good for small ranges */
+	for (int i = 1; i < count; i++) {
+		SortRow item = rows[i];
+		int j = i - 1;
+
+		while (j >= 0 && compare_sort_rows(sheet, rows[j].row, item.row, key_col,
+		                                   descending) > 0) {
+			rows[j + 1] = rows[j];
+			j--;
+		}
+		rows[j + 1] = item;
+	}
+}
+
+static void
+run_sort(UI *ui, const char *key_ref, const char *table_ref, int descending)
+{
+	int key_r0, key_c0, key_r1, key_c1;
+	int row0, col0, row1, col1;
+	int row_count;
+	int col_count;
+	int *row_map = NULL;
+	SortRow *order = NULL;
+	ClipboardCell *snapshot = NULL;
+	int changed = 0;
+
+	if (parse_range(key_ref, &key_r0, &key_c0, &key_r1, &key_c1) != 0 ||
+	    parse_range(table_ref, &row0, &col0, &row1, &col1) != 0) {
+		set_status(ui, "error: use :sort asc|desc <key-range> <table-range>");
+		return;
+	}
+	if (key_c0 != key_c1) {
+		set_status(ui, "error: sort key must be one column");
+		return;
+	}
+	if (key_r0 < row0 || key_r1 > row1 || key_c0 < col0 || key_c1 > col1) {
+		set_status(ui, "error: sort key range must be inside table range");
+		return;
+	}
+	if (key_r0 != row0 || key_r1 != row1) {
+		set_status(ui, "error: sort key rows must match table rows");
+		return;
+	}
+
+	row_count = row1 - row0 + 1;
+	col_count = col1 - col0 + 1;
+	order = ecalloc((size_t)row_count, sizeof(SortRow));
+	row_map = ecalloc((size_t)row_count, sizeof(int));
+	snapshot = ecalloc((size_t)(row_count * col_count), sizeof(ClipboardCell));
+
+	for (int i = 0; i < row_count; i++) {
+		order[i].row = row0 + i;
+		order[i].original = i;
+	}
+	sort_rows_stable(order, row_count, ui->sheet, key_c0, descending);
+
+	for (int i = 0; i < row_count; i++) {
+		int src_row = order[i].row;
+		row_map[src_row - row0] = row0 + i;
+		if (src_row != row0 + i)
+			changed = 1;
+	}
+
+	if (!changed) {
+		set_status(ui, "");
+		free(snapshot);
+		free(row_map);
+		free(order);
+		return;
+	}
+
+	for (int r = 0; r < row_count; r++) {
+		for (int c = 0; c < col_count; c++) {
+			int idx = r * col_count + c;
+			Cell *cell = sheet_get_cell(ui->sheet, row0 + r, col0 + c);
+			clipboard_capture_cell(&snapshot[idx], cell);
+		}
+	}
+
+	undo_begin(ui);
+	sheet_remap_refs_row_map_outside_range(ui->sheet, row0, row1, col0, col1,
+	                                       row_map, record_move_ref_rewrite, ui);
+
+	for (int dest_i = 0; dest_i < row_count; dest_i++) {
+		int src_i = order[dest_i].row - row0;
+		int dest_row = row0 + dest_i;
+		for (int c = 0; c < col_count; c++) {
+			ClipboardCell *src = &snapshot[src_i * col_count + c];
+			char remapped[EDITBUF_SIZE];
+			const char *after = src->formula;
+
+			if (src->formula && src->formula[0] == '=') {
+				formula_remap_rows_for_move(src->formula, remapped, sizeof(remapped),
+				                            row0, row1, col0, col1, row_map,
+				                            row0 + src_i, dest_row);
+				after = remapped;
+			}
+			set_cell_recorded(ui, dest_row, col0 + c, after, &src->style);
+		}
+	}
+	undo_commit(ui);
+	set_status(ui, "");
+
+	for (int i = 0; i < row_count * col_count; i++)
+		free(snapshot[i].formula);
+	free(snapshot);
+	free(row_map);
+	free(order);
+}
+
 static void
 execute_command(UI *ui)
 {
@@ -1154,10 +1327,10 @@ execute_command(UI *ui)
 		unsigned char blue;
 
 		if (argc == 2 && strcmp(argv[1], "none") == 0) {
-			clear_bg_from_selection(ui);
+			apply_style_to_selection(ui, 1, 0, 0, 0, 0);
 			set_status(ui, "");
 		} else if (argc == 2 && parse_hex_color(argv[1], &red, &green, &blue) == 0) {
-			apply_bg_to_selection(ui, red, green, blue);
+			apply_style_to_selection(ui, 1, 1, red, green, blue);
 			set_status(ui, "");
 		} else {
 			set_status(ui, "error: use :bg #rgb, #rrggbb, or none");
@@ -1168,10 +1341,10 @@ execute_command(UI *ui)
 		unsigned char blue;
 
 		if (argc == 2 && strcmp(argv[1], "none") == 0) {
-			clear_fg_from_selection(ui);
+			apply_style_to_selection(ui, 0, 0, 0, 0, 0);
 			set_status(ui, "");
 		} else if (argc == 2 && parse_hex_color(argv[1], &red, &green, &blue) == 0) {
-			apply_fg_to_selection(ui, red, green, blue);
+			apply_style_to_selection(ui, 0, 1, red, green, blue);
 			set_status(ui, "");
 		} else {
 			set_status(ui, "error: use :fg #rgb, #rrggbb, or none");
@@ -1198,6 +1371,13 @@ execute_command(UI *ui)
 		} else {
 			set_status(ui, "error: use :select A1:B2");
 		}
+	} else if (strcmp(argv[0], "sort") == 0) {
+		if (argc == 4 && strcmp(argv[1], "asc") == 0)
+			run_sort(ui, argv[2], argv[3], 0);
+		else if (argc == 4 && strcmp(argv[1], "desc") == 0)
+			run_sort(ui, argv[2], argv[3], 1);
+		else
+			set_status(ui, "error: use :sort asc|desc <key-range> <table-range>");
 	} else if (strcmp(argv[0], "w") == 0) {
 		if (argc != 1) {
 			set_status(ui, "error: use :w");
@@ -1433,20 +1613,16 @@ handle_normal_key(UI *ui, Key *key)
 static void
 clear_selected_cells(UI *ui)
 {
-	int row_start = MIN(ui->anchor_row, ui->cur_row);
-	int row_end = MAX(ui->anchor_row, ui->cur_row);
-	int col_start = MIN(ui->anchor_col, ui->cur_col);
-	int col_end = MAX(ui->anchor_col, ui->cur_col);
+	int row_start;
+	int row_end;
+	int col_start;
+	int col_end;
 
+	selection_bounds(ui, 1, &row_start, &col_start, &row_end, &col_end);
 	undo_begin(ui);
 	for (int row = row_start; row <= row_end; row++) {
-		for (int col = col_start; col <= col_end; col++) {
-			Cell *cell = sheet_get_cell(ui->sheet, row, col);
-			const char *before = (cell && cell->formula) ? cell->formula : NULL;
-
-			record_set_input(ui, row, col, before, NULL);
-			sheet_set_input(ui->sheet, row, col, "");
-		}
+		for (int col = col_start; col <= col_end; col++)
+			set_cell_input_recorded(ui, row, col, NULL);
 	}
 	undo_commit(ui);
 }
