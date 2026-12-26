@@ -727,7 +727,7 @@ apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
 	if (shift_refs && src->formula && src->formula[0] == '=') {
 		formula_shift_refs(src->formula, adjusted, sizeof(adjusted), row_delta, col_delta);
 		after_text = adjusted;
-	} else if (shift_refs && !src->formula) {
+	} else if (shift_refs) {
 		int days = row_delta != 0 ? row_delta : col_delta;
 		char shifted[32];
 
