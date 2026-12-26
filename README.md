@@ -63,6 +63,7 @@ Terminal mouse is supported with SGR mouse reporting. A click selects a cell; dr
 - Range selection helpers with `:goto` and `:select`, plus Visual range commands for colors and copying.
 - Excel-like clipboard tiling: copy a block, select a larger destination range, and press `p` to repeat the block and adjust relative formula references for each tile. Cutting remains a single move.
 - Copy/cut/paste, styles, edits, and sorting participate in Undo/Redo.
+- Copying an ISO date and pasting normally in a row or column advances one day per destination position; use `P` to repeat the exact same date literally.
 - Rapid Entry for continuous data input.
 - Mouse press/drag selection and REF picking.
 - Page Up/Down and Shift+Page navigation across Normal, Visual, Rapid, and REF modes.
