@@ -2112,6 +2112,14 @@ handle_normal_key(UI *ui, Key *key)
 static void
 handle_rapid_key(UI *ui, Key *key)
 {
+	if (key->type == KEY_CTRL_Q) {
+		ui->running = 0;
+		return;
+	}
+	if (key->type == KEY_CTRL_S) {
+		save_sheet(ui);
+		return;
+	}
 	if (key->type == KEY_ESC) {
 		enter_normal(ui);
 		return;
