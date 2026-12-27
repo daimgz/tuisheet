@@ -104,37 +104,51 @@ apply_style_to_selection(UI *ui, int is_bg, int has_color,
 	undo_commit(ui);
 }
 
+#define RANGE_PART_SIZE 16
+
+/* Copies the two sides of a "left:right" (or a single repeated part). */
+static int
+split_range_ends(const char *text, char *left, char *right, size_t part_size)
+{
+	const char *colon = strchr(text, ':');
+	const char *right_start = colon ? colon + 1 : text;
+	size_t left_len = colon ? (size_t)(colon - text) : strlen(text);
+	size_t right_len = strlen(right_start);
+
+	if (left_len == 0 || left_len >= part_size ||
+	    right_len == 0 || right_len >= part_size)
+		return -1;
+	memcpy(left, text, left_len);
+	left[left_len] = '\0';
+	memcpy(right, right_start, right_len);
+	right[right_len] = '\0';
+	return 0;
+}
+
+static int
+uppercase_range_part(char *part)
+{
+	for (int i = 0; part[i] != '\0'; i++) {
+		if (part[i] >= 'a' && part[i] <= 'z')
+			part[i] = (char)(part[i] - 'a' + 'A');
+		if (part[i] < 'A' || part[i] > 'Z')
+			return -1;
+	}
+	return 0;
+}
+
 static int
 parse_row_range(const char *text, int *row0, int *row1)
 {
-	char left[16];
-	char right[16];
-	const char *colon;
-	int left_len;
-	int right_len;
+	char left[RANGE_PART_SIZE];
+	char right[RANGE_PART_SIZE];
 	char *end_left;
 	char *end_right;
 	long first;
 	long last;
 
-	colon = strchr(text, ':');
-	if (colon) {
-		left_len = (int)(colon - text);
-		right_len = (int)strlen(colon + 1);
-		if (left_len <= 0 || left_len >= (int)sizeof(left) ||
-		    right_len <= 0 || right_len >= (int)sizeof(right))
-			return -1;
-		memcpy(left, text, (size_t)left_len);
-		left[left_len] = '\0';
-		snprintf(right, sizeof(right), "%s", colon + 1);
-	} else {
-		left_len = (int)strlen(text);
-		if (left_len <= 0 || left_len >= (int)sizeof(left))
-			return -1;
-		snprintf(left, sizeof(left), "%s", text);
-		snprintf(right, sizeof(right), "%s", text);
-	}
-
+	if (split_range_ends(text, left, right, sizeof(left)) != 0)
+		return -1;
 	first = strtol(left, &end_left, 10);
 	last = strtol(right, &end_right, 10);
 	if (*end_left != '\0' || *end_right != '\0' ||
@@ -149,44 +163,15 @@ parse_row_range(const char *text, int *row0, int *row1)
 static int
 parse_column_range(const char *text, int *col0, int *col1)
 {
-	char left[16];
-	char right[16];
-	const char *colon;
-	int left_len;
-	int right_len;
+	char left[RANGE_PART_SIZE];
+	char right[RANGE_PART_SIZE];
 	int first = 0;
 	int last = 0;
 
-	colon = strchr(text, ':');
-	if (colon) {
-		left_len = (int)(colon - text);
-		right_len = (int)strlen(colon + 1);
-		if (left_len <= 0 || left_len >= (int)sizeof(left) ||
-		    right_len <= 0 || right_len >= (int)sizeof(right))
-			return -1;
-		memcpy(left, text, (size_t)left_len);
-		left[left_len] = '\0';
-		snprintf(right, sizeof(right), "%s", colon + 1);
-	} else {
-		left_len = (int)strlen(text);
-		if (left_len <= 0 || left_len >= (int)sizeof(left))
-			return -1;
-		snprintf(left, sizeof(left), "%s", text);
-		snprintf(right, sizeof(right), "%s", text);
-	}
-
-	for (int i = 0; left[i] != '\0'; i++) {
-		if (left[i] >= 'a' && left[i] <= 'z')
-			left[i] = (char)(left[i] - 'a' + 'A');
-		if (left[i] < 'A' || left[i] > 'Z')
-			return -1;
-	}
-	for (int i = 0; right[i] != '\0'; i++) {
-		if (right[i] >= 'a' && right[i] <= 'z')
-			right[i] = (char)(right[i] - 'a' + 'A');
-		if (right[i] < 'A' || right[i] > 'Z')
-			return -1;
-	}
+	if (split_range_ends(text, left, right, sizeof(left)) != 0 ||
+	    uppercase_range_part(left) != 0 ||
+	    uppercase_range_part(right) != 0)
+		return -1;
 
 	for (int i = 0; left[i] != '\0'; i++) {
 		if (first > MAX_COL)
