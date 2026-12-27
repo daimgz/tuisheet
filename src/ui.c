@@ -73,6 +73,7 @@ begin_selection(UI *ui)
 {
 	if (ui->mode == MODE_VISUAL)
 		return;
+	ui->visual_return_mode = ui->mode;
 	ui->anchor_row = ui->cur_row;
 	ui->anchor_col = ui->cur_col;
 	ui->mode = MODE_VISUAL;
@@ -188,10 +189,7 @@ enter_normal(UI *ui)
 static void
 enter_visual(UI *ui)
 {
-	ui->visual_return_mode = ui->mode;
-	ui->mode = MODE_VISUAL;
-	ui->anchor_row = ui->cur_row;
-	ui->anchor_col = ui->cur_col;
+	begin_selection(ui);
 	ui->pending_command = 0;
 	edit_clear(ui);
 }
