@@ -2,6 +2,7 @@
 *.d
 /tuisheet
 /test/cell_sheet
+/test/commands
 /config.h
 refs/
 *.tar
