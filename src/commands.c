@@ -652,51 +652,54 @@ parse_hidden_args(char *argv[], int argc, int *is_row,
 	return -1;
 }
 
+static int
+hidden_at(UI *ui, int is_row, int index)
+{
+	return is_row ? sheet_is_row_hidden(ui->sheet, index)
+	              : sheet_is_col_hidden(ui->sheet, index);
+}
+
+static void
+skip_hidden_cursor(UI *ui, int is_row, int start, int end)
+{
+	int max = is_row ? MAX_ROW : MAX_COL;
+	int *cursor = is_row ? &ui->cur_row : &ui->cur_col;
+
+	while (*cursor >= start && *cursor <= end) {
+		*cursor += (*cursor < max) ? 1 : -1;
+		if (!hidden_at(ui, is_row, *cursor))
+			break;
+	}
+	if (is_row)
+		return;
+	/* Columns also skip already-hidden columns past the hidden range. */
+	while (*cursor <= max && hidden_at(ui, is_row, *cursor))
+		(*cursor)++;
+	if (*cursor > max)
+		*cursor = start > 0 ? start - 1 : 0;
+}
+
 static void
 set_hidden_range(UI *ui, int is_row, int row0, int row1,
                  int col0, int col1, int hidden)
 {
+	int start = is_row ? row0 : col0;
+	int end = is_row ? row1 : col1;
+
 	undo_begin(ui);
-	if (is_row) {
-		for (int row = row0; row <= row1; row++) {
-			int before = sheet_is_row_hidden(ui->sheet, row);
+	for (int index = start; index <= end; index++) {
+		int before = hidden_at(ui, is_row, index);
 
-			record_set_row_hidden(ui, row, before, hidden);
-			sheet_set_row_hidden(ui->sheet, row, hidden);
-		}
-		if (hidden) {
-			while (ui->cur_row >= row0 && ui->cur_row <= row1) {
-				if (ui->cur_row < MAX_ROW)
-					ui->cur_row++;
-				else
-					ui->cur_row--;
-				if (!sheet_is_row_hidden(ui->sheet, ui->cur_row))
-					break;
-			}
-		}
-	} else {
-		for (int col = col0; col <= col1; col++) {
-			int before = sheet_is_col_hidden(ui->sheet, col);
-
-			record_set_col_hidden(ui, col, before, hidden);
-			sheet_set_col_hidden(ui->sheet, col, hidden);
-		}
-		if (hidden) {
-			while (ui->cur_col >= col0 && ui->cur_col <= col1) {
-				if (ui->cur_col < MAX_COL)
-					ui->cur_col++;
-				else
-					ui->cur_col--;
-				if (!sheet_is_col_hidden(ui->sheet, ui->cur_col))
-					break;
-			}
-			while (ui->cur_col <= MAX_COL &&
-			       sheet_is_col_hidden(ui->sheet, ui->cur_col))
-				ui->cur_col++;
-			if (ui->cur_col > MAX_COL)
-				ui->cur_col = col0 > 0 ? col0 - 1 : 0;
+		if (is_row) {
+			record_set_row_hidden(ui, index, before, hidden);
+			sheet_set_row_hidden(ui->sheet, index, hidden);
+		} else {
+			record_set_col_hidden(ui, index, before, hidden);
+			sheet_set_col_hidden(ui->sheet, index, hidden);
 		}
 	}
+	if (hidden)
+		skip_hidden_cursor(ui, is_row, start, end);
 	ui_clamp_view(ui);
 	undo_commit(ui);
 }
