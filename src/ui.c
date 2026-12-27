@@ -1761,12 +1761,39 @@ command_target_range(UI *ui, char *argv[], int argc,
 	return argc;
 }
 
+static unsigned long long rng_state = 0;
+
+static unsigned long long
+rand_next(void)
+{
+	unsigned long long x = rng_state;
+
+	x ^= x >> 12;
+	x ^= x << 25;
+	x ^= x >> 27;
+	rng_state = x;
+	return x * 2685821657736338717ULL;
+}
+
+static unsigned long long
+rand_below(unsigned long long span)
+{
+	unsigned long long limit = (~0ULL / span) * span;
+	unsigned long long value;
+
+	do {
+		value = rand_next();
+	} while (value >= limit);
+	return value % span;
+}
+
 static void
 run_rand(UI *ui, char *argv[], int argc)
 {
 	int row0, col0, row1, col1;
 	long min;
 	long max;
+	unsigned long long span;
 	char *end1;
 	char *end2;
 	int arg_count;
@@ -1775,25 +1802,37 @@ run_rand(UI *ui, char *argv[], int argc)
 		set_status(ui, "error: use :rand min max [range]");
 		return;
 	}
+	errno = 0;
 	min = strtol(argv[1], &end1, 10);
-	max = strtol(argv[2], &end2, 10);
-	if (*end1 != '\0' || *end2 != '\0' || min > max) {
+	if (end1 == argv[1] || *end1 != '\0' || errno == ERANGE) {
 		set_status(ui, "error: use :rand min max [range]");
+		return;
+	}
+	errno = 0;
+	max = strtol(argv[2], &end2, 10);
+	if (end2 == argv[2] || *end2 != '\0' || errno == ERANGE || min > max) {
+		set_status(ui, "error: use :rand min max [range]");
+		return;
+	}
+	span = (unsigned long long)max - (unsigned long long)min + 1ULL;
+	if (span == 0) {
+		set_status(ui, "error: rand range too large");
 		return;
 	}
 	arg_count = command_target_range(ui, argv, argc, 3,
 	                                 &row0, &col0, &row1, &col1);
-	(void)arg_count;
+	if (arg_count != 3) {
+		set_status(ui, "error: use :rand min max [range]");
+		return;
+	}
 	undo_begin(ui);
 	for (int row = row0; row <= row1; row++) {
 		for (int col = col0; col <= col1; col++) {
-			long span = max - min + 1;
-			long value = min;
-
-			if (span > 0)
-				value += (long)(rand() % (int)span);
+			unsigned long value = (unsigned long)min +
+			                      (unsigned long)rand_below(span);
 			char text[32];
-			snprintf(text, sizeof(text), "%ld", value);
+
+			snprintf(text, sizeof(text), "%ld", (long)value);
 			set_cell_input_recorded(ui, row, col, text);
 		}
 	}
@@ -1805,25 +1844,37 @@ static void
 run_fill(UI *ui, char *argv[], int argc)
 {
 	int row0, col0, row1, col1;
-	char *fill_value;
-	double start;
+	const char *fill_value;
+	double start = 0.0;
 	double step = 0.0;
 	char *end;
+	int numeric;
 	int arg_count;
 
-	if (argc < 2) {
+	arg_count = command_target_range(ui, argv, argc, 2,
+	                                 &row0, &col0, &row1, &col1);
+	if (arg_count != 2 && arg_count != 3) {
 		set_status(ui, "error: use :fill value [step] [range]");
 		return;
 	}
 	fill_value = argv[1];
-	arg_count = command_target_range(ui, argv, argc, 2,
-	                                 &row0, &col0, &row1, &col1);
-	if (arg_count >= 3) {
+	if (*fill_value == '\0') {
+		set_status(ui, "error: use :fill value [step] [range]");
+		return;
+	}
+	if (arg_count == 3) {
 		step = strtod(argv[2], &end);
-		if (*end != '\0')
-			step = 0.0;
+		if (end == argv[2] || *end != '\0' || !isfinite(step)) {
+			set_status(ui, "error: use :fill value [step] [range]");
+			return;
+		}
 	}
 	start = strtod(fill_value, &end);
+	numeric = (end != fill_value && *end == '\0' && isfinite(start));
+	if (!numeric && fill_value[0] != '=' && arg_count == 3) {
+		set_status(ui, "error: use :fill value [step] [range]");
+		return;
+	}
 
 	undo_begin(ui);
 	for (int row = row0; row <= row1; row++) {
@@ -1831,15 +1882,17 @@ run_fill(UI *ui, char *argv[], int argc)
 			int position = (row - row0) * (col1 - col0 + 1) + (col - col0);
 			char text[EDITBUF_SIZE];
 
-			if (*end == '\0') {
+			if (numeric) {
 				double value = start + step * position;
 				char *dot;
+
 				snprintf(text, sizeof(text), "%.10g", value);
 				dot = strchr(text, ',');
 				if (dot)
 					*dot = '.';
 			} else if (fill_value[0] == '=') {
 				char adjusted[EDITBUF_SIZE];
+
 				formula_shift_refs(fill_value, adjusted, sizeof(adjusted),
 				                   row - row0, col - col0);
 				snprintf(text, sizeof(text), "%s", adjusted);
@@ -2912,7 +2965,10 @@ ui_init(UI *ui, Sheet *sheet, const char *file_path)
 	ui->anchor_col = 0;
 	ui->pending_command = 0;
 	ui->command_return_mode = MODE_NORMAL;
-	srand((unsigned int)time(NULL));
+	rng_state = (unsigned long long)time(NULL) ^
+	            ((unsigned long long)clock() << 32);
+	if (rng_state == 0)
+		rng_state = 0x9e3779b97f4a7c15ULL;
 	ui->running = 1;
 	edit_clear(ui);
 	command_clear(ui);
