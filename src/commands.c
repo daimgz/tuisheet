@@ -697,13 +697,11 @@ set_hidden_range(UI *ui, int is_row, int row0, int row1,
 void
 command_execute(UI *ui)
 {
-	char line[sizeof(ui->commandbuf)];
 	char *argv[COMMAND_MAX_ARGS];
 	int argc;
 
 	command_history_add(ui, ui->commandbuf);
-	snprintf(line, sizeof(line), "%s", ui->commandbuf);
-	argc = split_args(line, argv, COMMAND_MAX_ARGS);
+	argc = split_args(ui->commandbuf, argv, COMMAND_MAX_ARGS);
 
 	if (argc < 0) {
 		set_status(ui, "error: too many arguments");
