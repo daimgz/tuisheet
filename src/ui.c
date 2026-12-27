@@ -206,6 +206,31 @@ exit_visual(UI *ui)
 	edit_clear(ui);
 }
 
+/* Mouse press anchors a cell; drag enters Visual anchored at that press cell. */
+static void
+mouse_select_cell(UI *ui, Key *key)
+{
+	int row;
+	int col;
+
+	if (mouse_cell_at(ui, key->row, key->col, &row, &col) != 0)
+		return;
+	if (key->type == KEY_MOUSE_PRESS) {
+		ui->anchor_row = row;
+		ui->anchor_col = col;
+		ui->cur_row = row;
+		ui->cur_col = col;
+		return;
+	}
+	if (ui->mode != MODE_VISUAL) {
+		ui->cur_row = ui->anchor_row;
+		ui->cur_col = ui->anchor_col;
+		enter_visual(ui);
+	}
+	ui->cur_row = row;
+	ui->cur_col = col;
+}
+
 void
 set_status(UI *ui, const char *message)
 {
@@ -1426,13 +1451,7 @@ static void
 handle_normal_key(UI *ui, Key *key)
 {
 	if (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG) {
-		int row, col;
-		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {
-			ui->cur_row = row;
-			ui->cur_col = col;
-			if (key->type == KEY_MOUSE_DRAG)
-				begin_selection(ui);
-		}
+		mouse_select_cell(ui, key);
 		return;
 	}
 	if (key->type == KEY_CHAR) {
@@ -1568,11 +1587,7 @@ handle_rapid_key(UI *ui, Key *key)
 		return;
 	}
 	if (key->type == KEY_MOUSE_PRESS || key->type == KEY_MOUSE_DRAG) {
-		int row, col;
-		if (mouse_cell_at(ui, key->row, key->col, &row, &col) == 0) {
-			ui->cur_row = row;
-			ui->cur_col = col;
-		}
+		mouse_select_cell(ui, key);
 		return;
 	}
 	if (key->type == KEY_SHIFT_UP || key->type == KEY_SHIFT_DOWN ||
