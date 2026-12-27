@@ -11,5 +11,6 @@ void die(const char *fmt, ...);
 void *ecalloc(size_t nmemb, size_t size);
 void *erealloc(void *ptr, size_t size);
 char *estrdup(const char *text);
+int split_args(char *line, char *argv[], int max_args);
 
 #endif

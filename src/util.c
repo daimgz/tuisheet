@@ -56,3 +56,27 @@ estrdup(const char *text)
 		die("strdup:");
 	return copy;
 }
+
+/* Splits line in place on spaces/tabs. Returns -1 if max_args is exceeded. */
+int
+split_args(char *line, char *argv[], int max_args)
+{
+	int argc = 0;
+	char *cursor = line;
+
+	while (*cursor != '\0') {
+		while (*cursor == ' ' || *cursor == '\t')
+			cursor++;
+		if (*cursor == '\0')
+			break;
+		if (argc >= max_args)
+			return -1;
+		argv[argc++] = cursor;
+		while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t')
+			cursor++;
+		if (*cursor == '\0')
+			break;
+		*cursor++ = '\0';
+	}
+	return argc;
+}
