@@ -104,6 +104,28 @@ apply_style_to_selection(UI *ui, int is_bg, int has_color,
 	undo_commit(ui);
 }
 
+static void
+run_color(UI *ui, char *argv[], int argc, int is_bg)
+{
+	const char *usage = is_bg ? "error: use :bg #rgb, #rrggbb, or none"
+	                          : "error: use :fg #rgb, #rrggbb, or none";
+	unsigned char red = 0;
+	unsigned char green = 0;
+	unsigned char blue = 0;
+	int has_color = 0;
+
+	if (argc == 2 && strcmp(argv[1], "none") == 0) {
+		has_color = 0;
+	} else if (argc == 2 && parse_hex_color(argv[1], &red, &green, &blue) == 0) {
+		has_color = 1;
+	} else {
+		set_status(ui, usage);
+		return;
+	}
+	apply_style_to_selection(ui, is_bg, has_color, red, green, blue);
+	set_status(ui, "");
+}
+
 #define RANGE_PART_SIZE 16
 
 /* Copies the two sides of a "left:right" (or a single repeated part). */
@@ -697,33 +719,9 @@ command_execute(UI *ui)
 	if (argc == 0) {
 		set_status(ui, "");
 	} else if (strcmp(argv[0], "bg") == 0) {
-		unsigned char red;
-		unsigned char green;
-		unsigned char blue;
-
-		if (argc == 2 && strcmp(argv[1], "none") == 0) {
-			apply_style_to_selection(ui, 1, 0, 0, 0, 0);
-			set_status(ui, "");
-		} else if (argc == 2 && parse_hex_color(argv[1], &red, &green, &blue) == 0) {
-			apply_style_to_selection(ui, 1, 1, red, green, blue);
-			set_status(ui, "");
-		} else {
-			set_status(ui, "error: use :bg #rgb, #rrggbb, or none");
-		}
+		run_color(ui, argv, argc, 1);
 	} else if (strcmp(argv[0], "fg") == 0) {
-		unsigned char red;
-		unsigned char green;
-		unsigned char blue;
-
-		if (argc == 2 && strcmp(argv[1], "none") == 0) {
-			apply_style_to_selection(ui, 0, 0, 0, 0, 0);
-			set_status(ui, "");
-		} else if (argc == 2 && parse_hex_color(argv[1], &red, &green, &blue) == 0) {
-			apply_style_to_selection(ui, 0, 1, red, green, blue);
-			set_status(ui, "");
-		} else {
-			set_status(ui, "error: use :fg #rgb, #rrggbb, or none");
-		}
+		run_color(ui, argv, argc, 0);
 	} else if (strcmp(argv[0], "goto") == 0) {
 		const char *end = NULL;
 		int row;
