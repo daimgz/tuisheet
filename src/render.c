@@ -22,11 +22,11 @@
 #define STYLE_RESET        "\x1b[0m"
 
 #define COLNAME_BUF_SIZE    16
-#define CELLREF_BUF_SIZE    32
+#define CELLREF_BUF_SIZE    64
 #define DISPLAY_BUF_SIZE    128
 #define ROW_LABEL_BUF_SIZE  16
 #define CELL_TEXT_BUF_SIZE  32
-#define FORMULA_PREFIX_SIZE 64
+#define FORMULA_PREFIX_SIZE 80
 #define BAR_LINE_BUF_SIZE   1024
 
 static int
@@ -189,21 +189,6 @@ draw_status_line(UI *ui, int row)
 			term_write(" ", 1);
 	}
 	term_printf(STYLE_RESET);
-}
-
-static void
-draw_reverse_line(int row, const char *text, int columns)
-{
-	int length = text ? (int)strlen(text) : 0;
-
-	term_move(row, 0);
-	term_printf(STYLE_BAR);
-	length = MIN(length, columns);
-	if (length > 0)
-		term_write(text, (size_t)length);
-	for (int column = length; column < columns; column++)
-		term_write(" ", 1);
-	term_printf("\x1b[0m");
 }
 
 static void
