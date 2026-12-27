@@ -5,36 +5,61 @@
 #include <string.h>
 #include <time.h>
 
-int
-date_is_iso(const char *literal)
+static int
+iso_number(const char *text, int length)
+{
+	int value = 0;
+
+	for (int i = 0; i < length; i++)
+		value = value * 10 + (text[i] - '0');
+	return value;
+}
+
+static int
+parse_iso_date(const char *literal, int *year, int *month, int *day)
 {
 	static const int days_in_month[12] = {
 		31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
 	};
-	int year;
-	int month;
-	int day;
+	int y;
+	int m;
+	int d;
 	int max_day;
 
 	if (!literal || strlen(literal) != 10)
-		return 0;
+		return -1;
 	for (int index = 0; index < 10; index++) {
 		if (index == 4 || index == 7) {
 			if (literal[index] != '-')
-				return 0;
+				return -1;
 		} else if (!isdigit((unsigned char)literal[index])) {
-			return 0;
+			return -1;
 		}
 	}
-	if (sscanf(literal, "%d-%d-%d", &year, &month, &day) != 3)
-		return 0;
-	if (month < 1 || month > 12 || day < 1)
-		return 0;
-	max_day = days_in_month[month - 1];
-	if (month == 2 && ((year % 4 == 0 && year % 100 != 0) ||
-	                   year % 400 == 0))
+	y = iso_number(literal, 4);
+	m = iso_number(literal + 5, 2);
+	d = iso_number(literal + 8, 2);
+	if (m < 1 || m > 12 || d < 1)
+		return -1;
+	max_day = days_in_month[m - 1];
+	if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0))
 		max_day = 29;
-	return day <= max_day;
+	if (d > max_day)
+		return -1;
+	*year = y;
+	*month = m;
+	*day = d;
+	return 0;
+}
+
+int
+date_is_iso(const char *literal)
+{
+	int year;
+	int month;
+	int day;
+
+	return parse_iso_date(literal, &year, &month, &day) == 0;
 }
 
 int
@@ -46,8 +71,7 @@ date_shift_iso(const char *literal, int days, char *output, size_t output_size)
 	struct tm tm;
 	time_t raw;
 
-	if (!date_is_iso(literal) ||
-	    sscanf(literal, "%d-%d-%d", &year, &month, &day) != 3)
+	if (parse_iso_date(literal, &year, &month, &day) != 0)
 		return -1;
 	memset(&tm, 0, sizeof(tm));
 	tm.tm_year = year - 1900;
