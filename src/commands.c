@@ -573,24 +573,23 @@ run_fill(UI *ui, char *argv[], int argc)
 	for (int row = row0; row <= row1; row++) {
 		for (int col = col0; col <= col1; col++) {
 			int position = (row - row0) * (col1 - col0 + 1) + (col - col0);
-			char text[EDITBUF_SIZE];
+			const char *text = fill_value;
+			char numeric_text[32];
+			char adjusted[EDITBUF_SIZE];
 
 			if (numeric) {
 				double value = start + step * position;
 				char *dot;
 
-				snprintf(text, sizeof(text), "%.10g", value);
-				dot = strchr(text, ',');
+				snprintf(numeric_text, sizeof(numeric_text), "%.10g", value);
+				dot = strchr(numeric_text, ',');
 				if (dot)
 					*dot = '.';
+				text = numeric_text;
 			} else if (fill_value[0] == '=') {
-				char adjusted[EDITBUF_SIZE];
-
 				formula_shift_refs(fill_value, adjusted, sizeof(adjusted),
 				                   row - row0, col - col0);
-				snprintf(text, sizeof(text), "%s", adjusted);
-			} else {
-				snprintf(text, sizeof(text), "%s", fill_value);
+				text = adjusted;
 			}
 			set_cell_input_recorded(ui, row, col, text);
 		}
