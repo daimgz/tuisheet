@@ -1624,13 +1624,14 @@ handle_rapid_key(UI *ui, Key *key)
 	}
 	if (key->type == KEY_CHAR) {
 		char character = (char)key->ch;
+		char initial[2] = { character, '\0' };
+
 		if (character == 'P') {
 			paste_clipboard_literal(ui);
 			return;
 		}
-		char initial[2] = { character, '\0' };
-
-		begin_edit(ui, initial, 0);
+		/* '=' starts reference pick immediately, as in Normal mode. */
+		begin_edit(ui, initial, character == '=');
 		return;
 	}
 	if (key->type == KEY_UP || key->type == KEY_DOWN ||
