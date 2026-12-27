@@ -6,7 +6,9 @@
 #include "render.h"
 #include "util.h"
 
+#include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1399,7 +1401,7 @@ command_split(char *line, char *argv[], int max_args)
 		if (*cursor == '\0')
 			break;
 		if (argc >= max_args)
-			return argc + 1;
+			return -1;
 		argv[argc++] = cursor;
 		while (*cursor != '\0' && *cursor != ' ' && *cursor != '\t')
 			cursor++;
@@ -1865,6 +1867,12 @@ execute_command(UI *ui)
 	snprintf(line, sizeof(line), "%s", ui->commandbuf);
 	argc = command_split(line, argv, 8);
 
+	if (argc < 0) {
+		set_status(ui, "error: too many arguments");
+		ui->mode = ui->command_return_mode;
+		command_clear(ui);
+		return;
+	}
 	if (argc == 0) {
 		set_status(ui, "");
 	} else if (strcmp(argv[0], "bg") == 0) {
