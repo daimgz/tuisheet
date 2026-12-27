@@ -693,15 +693,32 @@ copy_selection(UI *ui, int cut_mode)
 }
 
 static int
+is_iso_date(const char *literal)
+{
+	if (!literal || strlen(literal) != 10)
+		return 0;
+	for (int index = 0; index < 10; index++) {
+		if (index == 4 || index == 7) {
+			if (literal[index] != '-')
+				return 0;
+		} else if (!isdigit((unsigned char)literal[index])) {
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static int
 shift_iso_date(const char *literal, int days, char *output, size_t output_size)
 {
 	int year, month, day;
 	struct tm tm;
 	time_t raw;
 
-	if (!literal || sscanf(literal, "%d-%d-%d", &year, &month, &day) != 3)
+	if (!is_iso_date(literal) ||
+	    sscanf(literal, "%d-%d-%d", &year, &month, &day) != 3)
 		return -1;
-	if (literal[4] != '-' || literal[7] != '-' || literal[10] != '\0')
+	if (month < 1 || month > 12 || day < 1 || day > 31)
 		return -1;
 	memset(&tm, 0, sizeof(tm));
 	tm.tm_year = year - 1900;
@@ -721,7 +738,8 @@ shift_iso_date(const char *literal, int days, char *output, size_t output_size)
 
 static void
 apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
-                     int row_delta, int col_delta, int shift_refs)
+                     int row_delta, int col_delta, int shift_refs,
+                     int date_axis)
 {
 	char adjusted[EDITBUF_SIZE];
 	const char *after_text = src->formula;
@@ -730,7 +748,7 @@ apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
 		formula_shift_refs(src->formula, adjusted, sizeof(adjusted), row_delta, col_delta);
 		after_text = adjusted;
 	} else if (shift_refs) {
-		int days = row_delta != 0 ? row_delta : col_delta;
+		int days = date_axis ? col_delta : row_delta;
 		char shifted[32];
 
 		if (shift_iso_date(src->literal, days, shifted, sizeof(shifted)) == 0)
@@ -872,12 +890,14 @@ paste_clipboard(UI *ui)
 					temp.formula = remapped;
 				}
 				apply_clipboard_cell(ui, paste_row0 + row, paste_col0 + col,
-				                     &temp, 0, 0, 0);
+				                     &temp, 0, 0, 0, 0);
 			}
 		}
 		ui->clipboard.cut = 0;
 	} else {
 		/* Copy: tile clipboard over the destination, shifting relative refs per tile. */
+		int date_axis = (paste_col1 - paste_col0) > (paste_row1 - paste_row0);
+
 		for (int tile_row = paste_row0; tile_row <= paste_row1;
 		     tile_row += ui->clipboard.rows) {
 			int row_delta = tile_row - ui->clipboard.src_row;
@@ -895,7 +915,8 @@ paste_clipboard(UI *ui)
 
 						apply_clipboard_cell(ui, row, col,
 						                     &ui->clipboard.cells[index],
-						                     row_delta, col_delta, 1);
+						                     row_delta, col_delta, 1,
+						                     date_axis);
 					}
 				}
 			}
@@ -1838,15 +1859,25 @@ run_today(UI *ui, char *argv[], int argc)
 	int row0, col0, row1, col1;
 	char text[32];
 	time_t now = time(NULL);
-	struct tm *local = localtime(&now);
+	struct tm local;
+	int arg_count;
 
-	if (!local) {
+	if (argc > 2) {
+		set_status(ui, "error: use :today [range]");
+		return;
+	}
+	arg_count = command_target_range(ui, argv, argc, 1,
+	                                 &row0, &col0, &row1, &col1);
+	if (argc == 2 && arg_count != 1) {
+		set_status(ui, "error: use :today [range]");
+		return;
+	}
+	if (!localtime_r(&now, &local)) {
 		set_status(ui, "error: cannot get current date");
 		return;
 	}
-	command_target_range(ui, argv, argc, 1, &row0, &col0, &row1, &col1);
 	snprintf(text, sizeof(text), "%04d-%02d-%02d",
-	         local->tm_year + 1900, local->tm_mon + 1, local->tm_mday);
+	         local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
 	undo_begin(ui);
 	for (int row = row0; row <= row1; row++) {
 		for (int col = col0; col <= col1; col++)
