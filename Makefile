@@ -21,10 +21,14 @@ ${BIN}: ${OBJ}
 clean:
 	rm -f ${OBJ} ${BIN} test/cell_sheet test/commands
 
-check: ${BIN}
-	${PYTHON} test/smoke.py
-	${CC} ${CFLAGS} -I. -o test/cell_sheet test/cell_sheet.c src/cell.c src/sheet.c src/formula.c src/formula_functions.c src/file.c src/util.c ${LDFLAGS}
+test-c:
+	${CC} ${CFLAGS} -o test/cell_sheet test/cell_sheet.c src/cell.c src/sheet.c src/formula.c src/formula_functions.c src/file.c src/util.c ${LDFLAGS}
 	./test/cell_sheet
+	${CC} ${CFLAGS} -o test/commands test/commands.c src/date.c src/util.c ${LDFLAGS}
+	./test/commands
+
+check: ${BIN} test-c
+	${PYTHON} test/smoke.py
 
 install: all
 	mkdir -p ${DESTDIR}${BINDIR}
