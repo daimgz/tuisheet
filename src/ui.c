@@ -1,12 +1,12 @@
 #include "ui.h"
 #include "config.h"
+#include "date.h"
 #include "edit.h"
 #include "file.h"
 #include "formula.h"
 #include "render.h"
 #include "util.h"
 
-#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -692,50 +692,6 @@ copy_selection(UI *ui, int cut_mode)
 	return 0;
 }
 
-static int
-is_iso_date(const char *literal)
-{
-	if (!literal || strlen(literal) != 10)
-		return 0;
-	for (int index = 0; index < 10; index++) {
-		if (index == 4 || index == 7) {
-			if (literal[index] != '-')
-				return 0;
-		} else if (!isdigit((unsigned char)literal[index])) {
-			return 0;
-		}
-	}
-	return 1;
-}
-
-static int
-shift_iso_date(const char *literal, int days, char *output, size_t output_size)
-{
-	int year, month, day;
-	struct tm tm;
-	time_t raw;
-
-	if (!is_iso_date(literal) ||
-	    sscanf(literal, "%d-%d-%d", &year, &month, &day) != 3)
-		return -1;
-	if (month < 1 || month > 12 || day < 1 || day > 31)
-		return -1;
-	memset(&tm, 0, sizeof(tm));
-	tm.tm_year = year - 1900;
-	tm.tm_mon = month - 1;
-	tm.tm_mday = day + days;
-	tm.tm_isdst = -1;
-	raw = mktime(&tm);
-	if (raw == (time_t)-1)
-		return -1;
-	if (!localtime_r(&raw, &tm))
-		return -1;
-	if (snprintf(output, output_size, "%04d-%02d-%02d",
-	             tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday) < 0)
-		return -1;
-	return 0;
-}
-
 static void
 apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
                      int row_delta, int col_delta, int shift_refs,
@@ -751,7 +707,7 @@ apply_clipboard_cell(UI *ui, int row, int col, const ClipboardCell *src,
 		int days = date_axis ? col_delta : row_delta;
 		char shifted[32];
 
-		if (shift_iso_date(src->literal, days, shifted, sizeof(shifted)) == 0)
+		if (date_shift_iso(src->literal, days, shifted, sizeof(shifted)) == 0)
 			after_text = shifted;
 	}
 	set_cell_recorded(ui, row, col, after_text, &src->style);
