@@ -37,6 +37,9 @@ typedef struct {
 	int row1;
 	int col0;
 	int col1;
+	int ui_active;
+	int ui_criteria_row;
+	int dirty;
 } SheetFilters;
 
 typedef struct {
@@ -73,6 +76,8 @@ void sheet_clear_hidden_cols(Sheet *sheet);
 void sheet_filter_clear(Sheet *sheet);
 int sheet_filter_add(Sheet *sheet, int col, FilterOp op, const char *value);
 void sheet_filter_set_range(Sheet *sheet, int row0, int col0, int row1, int col1);
+void sheet_filter_set_ui(Sheet *sheet, int row0, int col0, int row1, int col1,
+                         int criteria_row);
 void sheet_filter_apply(Sheet *sheet);
 int sheet_filter_rule_count(const Sheet *sheet);
 void sheet_remap_refs_outside_range(Sheet *sheet,

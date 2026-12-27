@@ -2,11 +2,12 @@
 #include "formula.h"
 #include "util.h"
 
+#include <ctype.h>
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
-#include <stdlib.h>
-#include <stdio.h>
 
 #define SHEET_BUCKETS       1024
 #define TARGETS_INIT_CAP    4
@@ -16,6 +17,7 @@
 #define HASH_ROW_MUL        131542391u
 #define HASH_COL_MUL        2654435761u
 #define REMAP_BUF_SIZE      512
+#define CRITERIA_VALUE_SIZE 128
 
 static int
 ascii_case_contains(const char *text, const char *needle)
@@ -118,6 +120,9 @@ sheet_init(Sheet *sheet)
 	sheet->filters.row1 = MAX_ROW;
 	sheet->filters.col0 = 0;
 	sheet->filters.col1 = MAX_COL;
+	sheet->filters.ui_active = 0;
+	sheet->filters.ui_criteria_row = -1;
+	sheet->filters.dirty = 0;
 }
 
 int
@@ -197,6 +202,9 @@ sheet_filter_clear(Sheet *sheet)
 		return;
 	sheet->filters.rule_count = 0;
 	sheet->filters.active = 0;
+	sheet->filters.ui_active = 0;
+	sheet->filters.ui_criteria_row = -1;
+	sheet->filters.dirty = 0;
 	for (int row = sheet->filters.row0; row <= sheet->filters.row1; row++)
 		sheet_set_row_hidden(sheet, row, 0);
 }
@@ -219,6 +227,7 @@ sheet_filter_add(Sheet *sheet, int col, FilterOp op, const char *value)
 	rule->op = op;
 	snprintf(rule->value, sizeof(rule->value), "%s", value ? value : "");
 	sheet->filters.active = 1;
+	sheet->filters.ui_active = 0;
 	return 0;
 }
 
@@ -290,30 +299,132 @@ filter_rule_matches(const Sheet *sheet, int row, const FilterRule *rule)
 	return 0;
 }
 
+/* Returns 0 when a criteria cell imposes no constraint. */
+static int
+parse_criteria(const char *input, FilterOp *op, char *value, size_t value_size)
+{
+	const char *cursor = input;
+	char *end;
+	double number;
+
+	if (!input || input[0] == '\0')
+		return 0;
+	if (cursor[0] == '>' && cursor[1] == '=') {
+		*op = FILTER_GE;
+		cursor += 2;
+	} else if (cursor[0] == '<' && cursor[1] == '=') {
+		*op = FILTER_LE;
+		cursor += 2;
+	} else if (cursor[0] == '<' && cursor[1] == '>') {
+		*op = FILTER_NE;
+		cursor += 2;
+	} else if (cursor[0] == '!' && cursor[1] == '=') {
+		*op = FILTER_NE;
+		cursor += 2;
+	} else if (cursor[0] == '>') {
+		*op = FILTER_GT;
+		cursor++;
+	} else if (cursor[0] == '<') {
+		*op = FILTER_LT;
+		cursor++;
+	} else if (cursor[0] == '=') {
+		*op = FILTER_EQ;
+		cursor++;
+	} else if (cursor[0] == '!') {
+		*op = FILTER_NE;
+		cursor++;
+	} else {
+		errno = 0;
+		number = strtod(input, &end);
+		if (end != input && *end == '\0' && isfinite(number)) {
+			*op = FILTER_EQ;
+			snprintf(value, value_size, "%.10g", number);
+			return 1;
+		}
+		*op = FILTER_CONTAINS;
+		snprintf(value, value_size, "%s", input);
+		return 1;
+	}
+	if (*cursor == '\0')
+		return 0;
+	snprintf(value, value_size, "%s", cursor);
+	return 1;
+}
+
+void
+sheet_filter_set_ui(Sheet *sheet, int row0, int col0, int row1, int col1,
+                    int criteria_row)
+{
+	if (!sheet)
+		return;
+	sheet_filter_set_range(sheet, row0, col0, row1, col1);
+	sheet->filters.rule_count = 0;
+	sheet->filters.active = 0;
+	sheet->filters.ui_active = 1;
+	sheet->filters.ui_criteria_row = criteria_row;
+	sheet->filters.dirty = 1;
+}
+
 void
 sheet_filter_apply(Sheet *sheet)
 {
 	if (!sheet)
 		return;
-	for (int row = sheet->filters.row0; row <= sheet->filters.row1; row++) {
+	for (int row = sheet->filters.row0 + 1; row <= sheet->filters.row1; row++) {
 		int visible = 1;
 
-		if (row == sheet->filters.row0)
-			continue;
-		for (int index = 0; index < sheet->filters.rule_count; index++) {
-			if (!filter_rule_matches(sheet, row, &sheet->filters.rules[index])) {
-				visible = 0;
-				break;
+		if (sheet->filters.ui_active) {
+			for (int col = sheet->filters.col0;
+			     col <= sheet->filters.col1 && visible; col++) {
+				Cell *criteria = sheet_get_cell(sheet,
+				                                sheet->filters.ui_criteria_row,
+				                                col);
+				FilterRule rule;
+				char value[CRITERIA_VALUE_SIZE];
+
+				rule.col = col;
+				if (!parse_criteria(criteria ? criteria->formula : NULL,
+				                    &rule.op, value, sizeof(value)))
+					continue;
+				snprintf(rule.value, sizeof(rule.value), "%s", value);
+				if (!filter_rule_matches(sheet, row, &rule))
+					visible = 0;
+			}
+		} else {
+			for (int index = 0; index < sheet->filters.rule_count; index++) {
+				if (!filter_rule_matches(sheet, row,
+				                         &sheet->filters.rules[index])) {
+					visible = 0;
+					break;
+				}
 			}
 		}
 		sheet_set_row_hidden(sheet, row, !visible);
 	}
+	sheet->filters.dirty = 0;
 }
 
 int
 sheet_filter_rule_count(const Sheet *sheet)
 {
-	return sheet && sheet->filters.active ? sheet->filters.rule_count : 0;
+	if (!sheet)
+		return 0;
+	if (sheet->filters.ui_active) {
+		int count = 0;
+
+		for (int col = sheet->filters.col0; col <= sheet->filters.col1; col++) {
+			Cell *criteria = sheet_get_cell((Sheet *)sheet,
+			                                sheet->filters.ui_criteria_row, col);
+			char value[CRITERIA_VALUE_SIZE];
+			FilterOp op;
+
+			if (parse_criteria(criteria ? criteria->formula : NULL, &op,
+			                   value, sizeof(value)))
+				count++;
+		}
+		return count;
+	}
+	return sheet->filters.active ? sheet->filters.rule_count : 0;
 }
 
 void
@@ -626,6 +737,10 @@ sheet_set_input(Sheet *sheet, int row, int col, const char *input)
 	eval_dirty_targets(sheet, cell);
 	sheet_remove_empty_cell(sheet, cell);
 	sheet_ensure_size(sheet, row, col);
+	if (sheet->filters.ui_active &&
+	    row == sheet->filters.ui_criteria_row &&
+	    col >= sheet->filters.col0 && col <= sheet->filters.col1)
+		sheet->filters.dirty = 1;
 	return sheet_get_cell(sheet, row, col);
 }
 

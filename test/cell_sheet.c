@@ -26,6 +26,19 @@ check_display(const Sheet *sheet, int row, int col, const char *expect,
 }
 
 static void
+check_hidden(const Sheet *sheet, int row, int expect, const char *label)
+{
+	int got = sheet_is_row_hidden(sheet, row);
+
+	if (got != expect) {
+		printf("FAIL %-32s expected=%d got=%d\n", label, expect, got);
+		failures++;
+	} else {
+		printf("OK   %-32s hidden=%d\n", label, got);
+	}
+}
+
+static void
 check_style(const Cell *cell, int has_bg, int red, int green, int blue,
             int has_fg, int fr, int fg, int fb, const char *label)
 {
@@ -94,6 +107,83 @@ main(void)
 		printf("OK   filter hides non-matching row\n");
 	}
 	sheet_filter_clear(&sheet);
+
+	Sheet ui_sheet;
+
+	sheet_init(&ui_sheet);
+	/* Criteria-row filter: row 0 holds criteria, row 1 is the header. */
+	sheet_set_input(&ui_sheet, 1, 0, "name");
+	sheet_set_input(&ui_sheet, 1, 1, "edad");
+	sheet_set_input(&ui_sheet, 2, 0, "Ana");
+	sheet_set_input(&ui_sheet, 2, 1, "25");
+	sheet_set_input(&ui_sheet, 3, 0, "Juan");
+	sheet_set_input(&ui_sheet, 3, 1, "30");
+	sheet_set_input(&ui_sheet, 4, 0, "Luis");
+	sheet_set_input(&ui_sheet, 4, 1, "25");
+	sheet_filter_set_ui(&ui_sheet, 1, 0, 4, 1, 0);
+	sheet_filter_apply(&ui_sheet);
+	check_hidden(&ui_sheet, 1, 0, "ui filter keeps header visible");
+	check_hidden(&ui_sheet, 2, 0, "ui filter empty criteria row 2");
+	check_hidden(&ui_sheet, 3, 0, "ui filter empty criteria row 3");
+	check_hidden(&ui_sheet, 4, 0, "ui filter empty criteria row 4");
+	if (sheet_filter_rule_count(&ui_sheet) != 0) {
+		printf("FAIL ui filter empty criteria count\n");
+		failures++;
+	} else {
+		printf("OK   ui filter empty criteria count\n");
+	}
+
+	sheet_set_input(&ui_sheet, 0, 0, "ana");
+	if (!ui_sheet.filters.dirty) {
+		printf("FAIL ui filter criteria edit marks dirty\n");
+		failures++;
+	} else {
+		printf("OK   ui filter criteria edit marks dirty\n");
+	}
+	sheet_filter_apply(&ui_sheet);
+	if (ui_sheet.filters.dirty) {
+		printf("FAIL ui filter apply clears dirty\n");
+		failures++;
+	} else {
+		printf("OK   ui filter apply clears dirty\n");
+	}
+	check_hidden(&ui_sheet, 2, 0, "ui filter name Ana visible");
+	check_hidden(&ui_sheet, 3, 1, "ui filter name Juan hidden");
+	check_hidden(&ui_sheet, 4, 1, "ui filter name Luis hidden");
+	if (sheet_filter_rule_count(&ui_sheet) != 1) {
+		printf("FAIL ui filter one active criterion\n");
+		failures++;
+	} else {
+		printf("OK   ui filter one active criterion\n");
+	}
+
+	sheet_set_input(&ui_sheet, 0, 1, "25");
+	sheet_filter_apply(&ui_sheet);
+	check_hidden(&ui_sheet, 2, 0, "ui filter Ana+25 visible");
+	check_hidden(&ui_sheet, 3, 1, "ui filter Ana+25 Juan hidden");
+	check_hidden(&ui_sheet, 4, 1, "ui filter Ana+25 Luis hidden");
+
+	sheet_set_input(&ui_sheet, 0, 0, NULL);
+	sheet_filter_apply(&ui_sheet);
+	check_hidden(&ui_sheet, 2, 0, "ui filter 25 keeps Ana");
+	check_hidden(&ui_sheet, 3, 1, "ui filter 25 hides Juan");
+	check_hidden(&ui_sheet, 4, 0, "ui filter 25 keeps Luis");
+
+	sheet_set_input(&ui_sheet, 0, 1, ">=30");
+	sheet_filter_apply(&ui_sheet);
+	check_hidden(&ui_sheet, 2, 1, "ui filter >=30 hides Ana");
+	check_hidden(&ui_sheet, 3, 0, "ui filter >=30 keeps Juan");
+	check_hidden(&ui_sheet, 4, 1, "ui filter >=30 hides Luis");
+	sheet_filter_clear(&ui_sheet);
+	check_hidden(&ui_sheet, 2, 0, "ui filter clear restores rows");
+	if (ui_sheet.filters.ui_active) {
+		printf("FAIL ui filter clear disables ui mode\n");
+		failures++;
+	} else {
+		printf("OK   ui filter clear disables ui mode\n");
+	}
+
+	sheet_free(&ui_sheet);
 
 	if (sheet_is_row_hidden(&sheet, 3)) {
 		printf("FAIL hidden rows should start clear\n");
