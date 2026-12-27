@@ -188,10 +188,16 @@ parse_column_range(const char *text, int *col0, int *col1)
 			return -1;
 	}
 
-	for (int i = 0; left[i] != '\0'; i++)
+	for (int i = 0; left[i] != '\0'; i++) {
+		if (first > MAX_COL)
+			return -1;
 		first = first * 26 + (left[i] - 'A' + 1);
-	for (int i = 0; right[i] != '\0'; i++)
+	}
+	for (int i = 0; right[i] != '\0'; i++) {
+		if (last > MAX_COL)
+			return -1;
 		last = last * 26 + (right[i] - 'A' + 1);
+	}
 	first--;
 	last--;
 	if (first < 0 || last < 0 || first > MAX_COL || last > MAX_COL)
@@ -593,13 +599,9 @@ run_today(UI *ui, char *argv[], int argc)
 	char text[32];
 	int arg_count;
 
-	if (argc > 2) {
-		set_status(ui, "error: use :today [range]");
-		return;
-	}
 	arg_count = command_target_range(ui, argv, argc, 1,
 	                                 &row0, &col0, &row1, &col1);
-	if (argc == 2 && arg_count != 1) {
+	if (arg_count != 1) {
 		set_status(ui, "error: use :today [range]");
 		return;
 	}
