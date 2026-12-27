@@ -703,6 +703,111 @@ set_hidden_range(UI *ui, int is_row, int row0, int row1,
 	undo_commit(ui);
 }
 
+static int
+parse_filter_op(const char *text, FilterOp *op)
+{
+	if (strcmp(text, "=") == 0 || strcmp(text, "==") == 0 || strcmp(text, "eq") == 0)
+		*op = FILTER_EQ;
+	else if (strcmp(text, "!=") == 0 || strcmp(text, "<>") == 0 || strcmp(text, "ne") == 0)
+		*op = FILTER_NE;
+	else if (strcmp(text, ">") == 0)
+		*op = FILTER_GT;
+	else if (strcmp(text, "<") == 0)
+		*op = FILTER_LT;
+	else if (strcmp(text, ">=") == 0)
+		*op = FILTER_GE;
+	else if (strcmp(text, "<=") == 0)
+		*op = FILTER_LE;
+	else if (strcmp(text, "contains") == 0)
+		*op = FILTER_CONTAINS;
+	else if (strcmp(text, "starts") == 0)
+		*op = FILTER_STARTS;
+	else if (strcmp(text, "ends") == 0)
+		*op = FILTER_ENDS;
+	else if (strcmp(text, "blank") == 0)
+		*op = FILTER_BLANK;
+	else if (strcmp(text, "notblank") == 0 || strcmp(text, "!blank") == 0)
+		*op = FILTER_NOT_BLANK;
+	else
+		return -1;
+	return 0;
+}
+
+static void
+run_filter(UI *ui, char *argv[], int argc)
+{
+	int col0;
+	int col1;
+	int row0 = 0;
+	int row1 = MAX_ROW;
+	int range_col0 = 0;
+	int range_col1 = MAX_COL;
+	FilterOp op;
+	const char *value;
+	const char *usage = "error: use :filter <col> <op> <value> [range]";
+
+	if (argc != 4 && argc != 5 ||
+	    parse_column_range(argv[1], &col0, &col1) != 0 ||
+	    parse_filter_op(argv[2], &op) != 0) {
+		set_status(ui, usage);
+		return;
+	}
+	value = argv[3];
+	if (argc == 5 &&
+	    parse_range(argv[4], &row0, &range_col0, &row1, &range_col1) != 0) {
+		set_status(ui, usage);
+		return;
+	}
+	undo_begin(ui);
+	if (argc == 5)
+		sheet_filter_set_range(ui->sheet, row0, range_col0, row1, range_col1);
+	else
+		sheet_filter_set_range(ui->sheet, 0, col0, MAX_ROW, col1);
+	for (int col = col0; col <= col1; col++)
+		sheet_filter_add(ui->sheet, col, op, value);
+	sheet_filter_apply(ui->sheet);
+	for (int row = ui->sheet->filters.row0; row <= ui->sheet->filters.row1; row++) {
+		int before = sheet_is_row_hidden(ui->sheet, row);
+
+		record_set_row_hidden(ui, row, before,
+		                      sheet_is_row_hidden(ui->sheet, row));
+	}
+	undo_commit(ui);
+	set_status(ui, "");
+}
+
+static void
+run_filter_off(UI *ui, int argc)
+{
+	if (argc != 1) {
+		set_status(ui, "error: use :filteroff");
+		return;
+	}
+	undo_begin(ui);
+	for (int row = ui->sheet->filters.row0; row <= ui->sheet->filters.row1; row++) {
+		int before = sheet_is_row_hidden(ui->sheet, row);
+
+		record_set_row_hidden(ui, row, before, 0);
+	}
+	sheet_filter_clear(ui->sheet);
+	undo_commit(ui);
+	set_status(ui, "");
+}
+
+static void
+run_filter_list(UI *ui, int argc)
+{
+	char message[128];
+
+	if (argc != 1) {
+		set_status(ui, "error: use :filterlist");
+		return;
+	}
+	snprintf(message, sizeof(message), "%d active filter rule(s)",
+	         sheet_filter_rule_count(ui->sheet));
+	set_status(ui, message);
+}
+
 void
 command_execute(UI *ui)
 {
@@ -762,6 +867,12 @@ command_execute(UI *ui)
 			set_hidden_range(ui, is_row, row0, row1, col0, col1, hide);
 			set_status(ui, "");
 		}
+	} else if (strcmp(argv[0], "filter") == 0) {
+		run_filter(ui, argv, argc);
+	} else if (strcmp(argv[0], "filteroff") == 0) {
+		run_filter_off(ui, argc);
+	} else if (strcmp(argv[0], "filterlist") == 0) {
+		run_filter_list(ui, argc);
 	} else if (strcmp(argv[0], "rand") == 0) {
 		run_rand(ui, argv, argc);
 	} else if (strcmp(argv[0], "fill") == 0) {
