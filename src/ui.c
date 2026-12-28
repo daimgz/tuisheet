@@ -1435,6 +1435,8 @@ handle_movement_key(UI *ui, Key *key)
 		sheet_set_input(ui->sheet, ui->cur_row, ui->cur_col, "");
 		undo_commit(ui);
 		apply_active_filter(ui);
+		if (key->type == KEY_BACKSPACE)
+			begin_edit(ui, "", 1);
 		return 1;
 	}
 	default:
