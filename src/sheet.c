@@ -737,9 +737,7 @@ sheet_set_input(Sheet *sheet, int row, int col, const char *input)
 	eval_dirty_targets(sheet, cell);
 	sheet_remove_empty_cell(sheet, cell);
 	sheet_ensure_size(sheet, row, col);
-	if (sheet->filters.ui_active &&
-	    row == sheet->filters.ui_criteria_row &&
-	    col >= sheet->filters.col0 && col <= sheet->filters.col1)
+	if (sheet->filters.ui_active)
 		sheet->filters.dirty = 1;
 	return sheet_get_cell(sheet, row, col);
 }
