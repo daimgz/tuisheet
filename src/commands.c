@@ -745,6 +745,9 @@ run_filter(UI *ui, char *argv[], int argc)
 	FilterOp op;
 	const char *value;
 	const char *usage = "error: use :filter <col> <op> <value> [range]";
+	int range_row0;
+	int range_row1;
+	unsigned char *before;
 
 	if (argc != 4 && argc != 5 ||
 	    parse_column_range(argv[1], &col0, &col1) != 0 ||
@@ -758,36 +761,92 @@ run_filter(UI *ui, char *argv[], int argc)
 		set_status(ui, usage);
 		return;
 	}
-	undo_begin(ui);
 	if (argc == 5)
 		sheet_filter_set_range(ui->sheet, row0, range_col0, row1, range_col1);
 	else
 		sheet_filter_set_range(ui->sheet, 0, col0, MAX_ROW, col1);
 	for (int col = col0; col <= col1; col++)
 		sheet_filter_add(ui->sheet, col, op, value);
+	range_row0 = ui->sheet->filters.row0;
+	range_row1 = ui->sheet->filters.row1;
+	before = (unsigned char *)ecalloc((size_t)(range_row1 - range_row0 + 1), 1);
+	for (int row = range_row0; row <= range_row1; row++)
+		before[row - range_row0] = (unsigned char)sheet_is_row_hidden(ui->sheet, row);
 	sheet_filter_apply(ui->sheet);
-	for (int row = ui->sheet->filters.row0; row <= ui->sheet->filters.row1; row++) {
-		int before = sheet_is_row_hidden(ui->sheet, row);
+	undo_begin(ui);
+	for (int row = range_row0; row <= range_row1; row++) {
+		int old_hidden = before[row - range_row0];
+		int new_hidden = sheet_is_row_hidden(ui->sheet, row);
 
-		record_set_row_hidden(ui, row, before,
-		                      sheet_is_row_hidden(ui->sheet, row));
+		if (old_hidden != new_hidden)
+			record_set_row_hidden(ui, row, old_hidden, new_hidden);
 	}
 	undo_commit(ui);
+	free(before);
+	set_status(ui, "");
+}
+
+static void
+run_filter_ui(UI *ui, char *argv[], int argc)
+{
+	const char *usage = "error: use :filterui <table-range>";
+	int row0, col0, row1, col1;
+	int criteria_row;
+
+	if (argc != 2 || parse_range(argv[1], &row0, &col0, &row1, &col1) != 0) {
+		set_status(ui, usage);
+		return;
+	}
+	if (row0 <= 0) {
+		set_status(ui, "error: table must start below row 1 for criteria row");
+		return;
+	}
+	if (row0 >= row1) {
+		set_status(ui, "error: table range must include header and data rows");
+		return;
+	}
+
+	if (ui->sheet->filters.active || ui->sheet->filters.ui_active) {
+		for (int row = ui->sheet->filters.row0;
+		     row <= ui->sheet->filters.row1; row++)
+			sheet_set_row_hidden(ui->sheet, row, 0);
+	}
+	criteria_row = row0 - 1;
+	sheet_filter_set_ui(ui->sheet, row0, col0, row1, col1, criteria_row);
+	sheet_filter_apply(ui->sheet);
 	set_status(ui, "");
 }
 
 static void
 run_filter_off(UI *ui, int argc)
 {
+	int ui_active;
+	int criteria_row;
+	int col0;
+	int col1;
+	int row0;
+	int row1;
+
 	if (argc != 1) {
 		set_status(ui, "error: use :filteroff");
 		return;
 	}
+	ui_active = ui->sheet->filters.ui_active;
+	criteria_row = ui->sheet->filters.ui_criteria_row;
+	col0 = ui->sheet->filters.col0;
+	col1 = ui->sheet->filters.col1;
+	row0 = ui->sheet->filters.row0;
+	row1 = ui->sheet->filters.row1;
 	undo_begin(ui);
-	for (int row = ui->sheet->filters.row0; row <= ui->sheet->filters.row1; row++) {
+	for (int row = row0; row <= row1; row++) {
 		int before = sheet_is_row_hidden(ui->sheet, row);
 
-		record_set_row_hidden(ui, row, before, 0);
+		if (before)
+			record_set_row_hidden(ui, row, before, 0);
+	}
+	if (ui_active) {
+		for (int col = col0; col <= col1; col++)
+			set_cell_input_recorded(ui, criteria_row, col, NULL);
 	}
 	sheet_filter_clear(ui->sheet);
 	undo_commit(ui);
@@ -867,6 +926,8 @@ command_execute(UI *ui)
 			set_hidden_range(ui, is_row, row0, row1, col0, col1, hide);
 			set_status(ui, "");
 		}
+	} else if (strcmp(argv[0], "filterui") == 0) {
+		run_filter_ui(ui, argv, argc);
 	} else if (strcmp(argv[0], "filter") == 0) {
 		run_filter(ui, argv, argc);
 	} else if (strcmp(argv[0], "filteroff") == 0) {
@@ -909,6 +970,8 @@ command_execute(UI *ui)
 		set_status(ui, "error: unknown command");
 	}
 
+	if (ui->sheet->filters.ui_active && ui->sheet->filters.dirty)
+		sheet_filter_apply(ui->sheet);
 	ui->mode = ui->command_return_mode;
 	command_clear(ui);
 }
