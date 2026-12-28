@@ -542,6 +542,13 @@ push_group(UndoGroup *stack, int *count, UndoGroup *group)
 }
 
 static void
+apply_active_filter(UI *ui)
+{
+	if (ui->sheet->filters.ui_active && ui->sheet->filters.dirty)
+		sheet_filter_apply(ui->sheet);
+}
+
+static void
 do_undo(UI *ui)
 {
 	UndoGroup group;
@@ -555,6 +562,7 @@ do_undo(UI *ui)
 	ui->cur_row = group.cursor_row_before;
 	ui->cur_col = group.cursor_col_before;
 	push_group(ui->redo_stack, &ui->redo_count, &group);
+	apply_active_filter(ui);
 }
 
 static void
@@ -571,6 +579,7 @@ do_redo(UI *ui)
 	ui->cur_row = group.cursor_row_after;
 	ui->cur_col = group.cursor_col_after;
 	push_group(ui->undo_stack, &ui->undo_count, &group);
+	apply_active_filter(ui);
 }
 
 static void
@@ -904,6 +913,7 @@ paste_clipboard(UI *ui)
 	ui->cur_row = paste_row0;
 	ui->cur_col = paste_col0;
 	undo_commit(ui);
+	apply_active_filter(ui);
 }
 
 static void
@@ -927,6 +937,7 @@ commit_edit(UI *ui)
 	record_set_input(ui, ui->cur_row, ui->cur_col, before, after);
 	sheet_set_input(ui->sheet, ui->cur_row, ui->cur_col, ui->editbuf);
 	undo_commit(ui);
+	apply_active_filter(ui);
 	if (ui->rapid_entry) {
 		ui->mode = MODE_RAPID;
 		edit_clear(ui);
@@ -1423,6 +1434,7 @@ handle_movement_key(UI *ui, Key *key)
 		record_set_input(ui, ui->cur_row, ui->cur_col, before, NULL);
 		sheet_set_input(ui->sheet, ui->cur_row, ui->cur_col, "");
 		undo_commit(ui);
+		apply_active_filter(ui);
 		return 1;
 	}
 	default:
@@ -1622,6 +1634,17 @@ handle_rapid_key(UI *ui, Key *key)
 		move_cur(ui, 0, 1);
 		return;
 	}
+	if (key->type == KEY_DELETE || key->type == KEY_BACKSPACE) {
+		Cell *cell = sheet_get_cell(ui->sheet, ui->cur_row, ui->cur_col);
+		const char *before = cell_formula_text(cell);
+
+		undo_begin(ui);
+		record_set_input(ui, ui->cur_row, ui->cur_col, before, NULL);
+		sheet_set_input(ui->sheet, ui->cur_row, ui->cur_col, "");
+		undo_commit(ui);
+		apply_active_filter(ui);
+		return;
+	}
 	if (key->type == KEY_CHAR) {
 		char character = (char)key->ch;
 		char initial[2] = { character, '\0' };
@@ -1657,6 +1680,7 @@ clear_selected_cells(UI *ui)
 			set_cell_input_recorded(ui, row, col, NULL);
 	}
 	undo_commit(ui);
+	apply_active_filter(ui);
 }
 
 static void
