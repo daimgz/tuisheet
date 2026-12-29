@@ -27,7 +27,7 @@
 #define OUTBUF_SIZE     8192
 
 /* Theme selection: uncomment to enable dark mode */
- /*#define THEME_DARK*/
+#define THEME_DARK
 
 #ifdef THEME_DARK
 
