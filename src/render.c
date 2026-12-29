@@ -1,4 +1,5 @@
 #include "render.h"
+#include "ui_internal.h"
 #include "util.h"
 
 #include <stdio.h>
@@ -10,6 +11,69 @@
 #define GRID_START_ROW   2
 
 #define STYLE_RESET        "\x1b[0m"
+
+static void
+draw_default_cell_style(void)
+{
+#ifdef STYLE_DEFAULT_BG
+	term_printf(STYLE_DEFAULT_BG);
+#endif
+#ifdef STYLE_DEFAULT_FG
+	term_printf(STYLE_DEFAULT_FG);
+#endif
+}
+
+static void
+draw_cell_color(int is_bg, unsigned char red, unsigned char green,
+                unsigned char blue)
+{
+	term_printf(is_bg ? "\x1b[48;2;%u;%u;%um" : "\x1b[38;2;%u;%u;%um",
+	            (unsigned int)red, (unsigned int)green, (unsigned int)blue);
+}
+
+/* Shows the color being typed for :bg/:fg, keeping the cell's other color
+ * component and falling back to the default colors for "none". */
+static void
+draw_preview_cell_style(const Cell *cell, int is_bg, int has_color,
+                        unsigned char red, unsigned char green,
+                        unsigned char blue)
+{
+	unsigned char cr, cg, cb;
+	int use_cell_bg = cell_has_bg(cell);
+	int use_cell_fg = cell_has_fg(cell);
+	int override_bg = 0;
+	int override_fg = 0;
+
+	if (is_bg) {
+		override_bg = has_color;
+		if (!has_color)
+			use_cell_bg = 0;
+	} else {
+		override_fg = has_color;
+		if (!has_color)
+			use_cell_fg = 0;
+	}
+	draw_default_cell_style();
+	if (override_bg) {
+		draw_cell_color(1, red, green, blue);
+	} else if (use_cell_bg) {
+		cell_bg_color(cell, &cr, &cg, &cb);
+		draw_cell_color(1, cr, cg, cb);
+	}
+	if (override_fg) {
+		draw_cell_color(0, red, green, blue);
+	} else if (use_cell_fg) {
+		cell_fg_color(cell, &cr, &cg, &cb);
+		draw_cell_color(0, cr, cg, cb);
+	}
+}
+
+static int
+visual_active(const UI *ui)
+{
+	return ui->mode == MODE_VISUAL ||
+	       (ui->mode == MODE_COMMAND && ui->command_return_mode == MODE_VISUAL);
+}
 
 #define COLNAME_BUF_SIZE    16
 #define CELLREF_BUF_SIZE    64
@@ -271,7 +335,7 @@ render_column_headers(UI *ui, int view_cols,
 		else if (point_col >= 0 &&
 		         point_col_start <= sheet_col && sheet_col <= point_col_end)
 			term_printf(STYLE_ACTIVE_SELECTED_BOLD);
-		else if (ui->mode == MODE_VISUAL &&
+		else if (visual_active(ui) &&
 		         BETWEEN(sheet_col, visual_col_start, visual_col_end))
 			term_printf(STYLE_ACTIVE_SELECTED_BOLD);
 		else
@@ -296,7 +360,12 @@ render_grid(UI *ui, int view_rows, int view_cols,
             int row_start, int col_start, int row_end, int col_end,
             int point_row, int point_col,
             int point_row_start, int point_col_start,
-            int point_row_end, int point_col_end)
+            int point_row_end, int point_col_end,
+            int preview_active, int preview_row0, int preview_col0,
+            int preview_row1, int preview_col1,
+            int preview_is_bg, int preview_has_color,
+            unsigned char preview_red, unsigned char preview_green,
+            unsigned char preview_blue)
 {
 	char display_buffer[DISPLAY_BUF_SIZE];
 
@@ -318,7 +387,7 @@ render_grid(UI *ui, int view_rows, int view_cols,
 		else if (point_row_start <= sheet_row && sheet_row <= point_row_end &&
 		         point_row >= 0)
 			term_printf(STYLE_ACTIVE_SELECTED_BOLD);
-		else if (ui->mode == MODE_VISUAL &&
+		else if (visual_active(ui) &&
 		         BETWEEN(sheet_row, row_start, row_end))
 			term_printf(STYLE_ACTIVE_SELECTED_BOLD);
 		else
@@ -350,53 +419,56 @@ render_grid(UI *ui, int view_rows, int view_cols,
 			int is_point_range = (point_row >= 0 && point_col >= 0 &&
 			                      BETWEEN(sheet_row, point_row_start, point_row_end) &&
 			                      BETWEEN(sheet_col, point_col_start, point_col_end));
-			int is_selected = (ui->mode == MODE_VISUAL &&
+			int is_selected = (visual_active(ui) &&
 			                   BETWEEN(sheet_row, row_start, row_end) &&
 			                   BETWEEN(sheet_col, col_start, col_end));
-			int is_visual_range = (ui->mode == MODE_VISUAL &&
+			int is_visual_range = (visual_active(ui) &&
 			                       (ui->anchor_row != ui->cur_row ||
 			                        ui->anchor_col != ui->cur_col));
 			int is_active_in_range = (is_point_range && is_point) ||
 			                         (is_visual_range && is_selected && is_current);
+			int in_preview = (preview_active &&
+			                  BETWEEN(sheet_row, preview_row0, preview_row1) &&
+			                  BETWEEN(sheet_col, preview_col0, preview_col1));
 
 			snprintf(cell_text, sizeof(cell_text), "%-*.*s",
 			         col_width, col_width - 1,
 			         shown_text ? shown_text : "");
 
-			if (is_active_in_range)
+			if (in_preview) {
+				draw_preview_cell_style(cell, preview_is_bg,
+				                        preview_has_color,
+				                        preview_red, preview_green,
+				                        preview_blue);
+			} else if (is_active_in_range) {
 				term_printf(STYLE_ACTIVE);
-			else if (is_point || is_point_range || is_selected)
+			} else if (is_point || is_point_range || is_selected) {
 				term_printf(STYLE_SELECTED);
-			else if (is_current)
+			} else if (is_current) {
 				term_printf(STYLE_ACTIVE);
-			else {
+			} else {
+				draw_default_cell_style();
 				if (cell_has_bg(cell)) {
 					unsigned char red, green, blue;
 
 					cell_bg_color(cell, &red, &green, &blue);
-					term_printf("\x1b[48;2;%u;%u;%um",
-					            (unsigned int)red,
-					            (unsigned int)green,
-					            (unsigned int)blue);
+					draw_cell_color(1, red, green, blue);
 				}
 				if (cell_has_fg(cell)) {
 					unsigned char red, green, blue;
 
 					cell_fg_color(cell, &red, &green, &blue);
-					term_printf("\x1b[38;2;%u;%u;%um",
-					            (unsigned int)red,
-					            (unsigned int)green,
-					            (unsigned int)blue);
+					draw_cell_color(0, red, green, blue);
 				}
 			}
 
 			term_write(cell_text, (size_t)col_width);
-
-			if (is_active_in_range || is_point || is_point_range || is_selected || is_current || cell_has_bg(cell) || cell_has_fg(cell))
-				term_printf("\x1b[0m");
+			term_printf(STYLE_RESET);
 			sheet_col++;
 		}
+		draw_default_cell_style();
 		term_printf("\x1b[K");
+		term_printf(STYLE_RESET);
 		sheet_row++;
 	}
 }
@@ -458,6 +530,10 @@ render_ui(UI *ui)
 	int point_col_end = 0;
 	int editing;
 	int cursor_col = 0;
+	int preview_active;
+	int preview_row0 = 0, preview_col0 = 0, preview_row1 = 0, preview_col1 = 0;
+	int preview_is_bg = 0, preview_has_color = 0;
+	unsigned char preview_red = 0, preview_green = 0, preview_blue = 0;
 
 	term_size(&ui->rows, &ui->cols);
 	ui_clamp_view(ui);
@@ -467,13 +543,18 @@ render_ui(UI *ui)
 	ref_pick_bounds(ui, &point_row_start, &point_col_start,
 	                &point_row_end, &point_col_end,
 	                &point_row, &point_col);
+	preview_active = command_color_preview(ui, &preview_row0, &preview_col0,
+	                                       &preview_row1, &preview_col1,
+	                                       &preview_is_bg, &preview_has_color,
+	                                       &preview_red, &preview_green,
+	                                       &preview_blue);
 
 	term_hide_cursor(1);
 
 	col_to_name(ui->cur_col, column_name, sizeof(column_name));
 	snprintf(cell_name, sizeof(cell_name), "%s%d", column_name,
 	         ui->cur_row + 1);
-	if (ui->mode == MODE_VISUAL) {
+	if (visual_active(ui)) {
 		char start_name[COLNAME_BUF_SIZE];
 		char end_name[COLNAME_BUF_SIZE];
 
@@ -502,7 +583,11 @@ render_ui(UI *ui)
 	                      point_col, point_col_start, point_col_end);
 	render_grid(ui, view_rows, view_cols, row_start, col_start, row_end, col_end,
 	            point_row, point_col,
-	            point_row_start, point_col_start, point_row_end, point_col_end);
+	            point_row_start, point_col_start, point_row_end, point_col_end,
+	            preview_active, preview_row0, preview_col0,
+	            preview_row1, preview_col1,
+	            preview_is_bg, preview_has_color,
+	            preview_red, preview_green, preview_blue);
 	render_help_line(ui, view_rows);
 	place_cursor(ui, editing, cursor_col);
 
