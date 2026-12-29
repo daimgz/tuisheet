@@ -49,7 +49,7 @@ If the text is too long, it scrolls to keep the cursor visible.
 
 ### Mouse
 
-Terminal mouse is supported with SGR mouse reporting. A click selects a cell; dragging selects a range. In `[INSERT:REF]` or `[COMMAND:REF]`, mouse press/drag updates the picked reference/range directly.
+Terminal mouse is supported with SGR mouse reporting. A click selects a cell; dragging selects a range. In `[INSERT:REF]` or `[COMMAND:REF]`, mouse press/drag updates the picked reference/range directly. Mouse wheel scrolls the table vertically (3 visible rows per notch); horizontal wheel or `Shift`+vertical wheel scrolls by columns. Scrolling moves the view without changing the selected cell; the view follows the cursor again as soon as it moves.
 
 ### `Esc` in Insert
 
@@ -69,7 +69,7 @@ Terminal mouse is supported with SGR mouse reporting. A click selects a cell; dr
 - Copy/cut/paste, styles, edits, and sorting participate in Undo/Redo.
 - Copying an ISO date and pasting normally in a row or column advances one day per destination position; use `P` to repeat the exact same date literally.
 - Rapid Entry for continuous data input.
-- Mouse press/drag selection and REF picking.
+- Mouse press/drag selection and REF picking, plus wheel scrolling of the table (vertical and horizontal) without moving the cursor.
 - Page Up/Down and Shift+Page navigation across Normal, Visual, Rapid, and REF modes.
 - Command REF mode with `[COMMAND]`/`[COMMAND:REF]` and range insertion.
 - Visual range coordinates shown in the formula bar.
