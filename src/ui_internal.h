@@ -35,5 +35,9 @@ void selection_bounds(const UI *ui, int use_visual, int *row0, int *col0,
 
 void command_clear(UI *ui);
 void command_history_add(UI *ui, const char *command);
+int command_color_preview(const UI *ui, int *row0, int *col0, int *row1, int *col1,
+                          int *is_bg, int *has_color,
+                          unsigned char *red, unsigned char *green,
+                          unsigned char *blue);
 
 #endif

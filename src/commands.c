@@ -67,18 +67,87 @@ parse_hex_color(const char *text, unsigned char *red, unsigned char *green,
 	return -1;
 }
 
-static void
-apply_style_to_selection(UI *ui, int is_bg, int has_color,
-                         unsigned char red, unsigned char green,
-                         unsigned char blue)
-{
-	int row_start;
-	int row_end;
-	int col_start;
-	int col_end;
+#define COLOR_NAME_SIZE 32
 
+typedef struct {
+	const char *name;
+	unsigned char red;
+	unsigned char green;
+	unsigned char blue;
+} NamedColor;
+
+static const NamedColor named_colors[] = {
+	NAMED_COLORS
+};
+
+static int
+parse_color(const char *text, unsigned char *red, unsigned char *green,
+            unsigned char *blue)
+{
+	char normalized[COLOR_NAME_SIZE];
+	size_t pos = 0;
+
+	if (!text || strlen(text) >= sizeof(normalized))
+		return -1;
+	if (parse_hex_color(text, red, green, blue) == 0)
+		return 0;
+	for (size_t i = 0; text[i] != '\0'; i++) {
+		unsigned char character = (unsigned char)text[i];
+
+		if (character == '_' || character == '-')
+			continue;
+		if (character >= 'A' && character <= 'Z')
+			character = (unsigned char)(character - 'A' + 'a');
+		normalized[pos++] = (char)character;
+	}
+	normalized[pos] = '\0';
+	for (size_t i = 0; i < sizeof(named_colors) / sizeof(named_colors[0]); i++) {
+		if (strcmp(normalized, named_colors[i].name) == 0) {
+			*red = named_colors[i].red;
+			*green = named_colors[i].green;
+			*blue = named_colors[i].blue;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+static int
+parse_range_or_cell(const char *text, int *row0, int *col0,
+                    int *row1, int *col1)
+{
+	const char *end = NULL;
+	int row, col;
+
+	if (parse_range(text, row0, col0, row1, col1) == 0)
+		return 0;
+	if (parse_cell_ref(text, &end, &row, &col) == 0 && end && *end == '\0') {
+		*row0 = *row1 = row;
+		*col0 = *col1 = col;
+		return 0;
+	}
+	return -1;
+}
+
+static int
+command_target_range(UI *ui, char *argv[], int argc,
+                     int data_arg_count, int *row0, int *col0,
+                     int *row1, int *col1)
+{
+	if (argc > data_arg_count &&
+	    parse_range_or_cell(argv[argc - 1], row0, col0, row1, col1) == 0)
+		return argc - 1;
 	selection_bounds(ui, ui->command_return_mode == MODE_VISUAL,
-	                 &row_start, &col_start, &row_end, &col_end);
+	                 row0, col0, row1, col1);
+	return argc;
+}
+
+static void
+apply_style_to_range(UI *ui, int row_start, int col_start,
+                     int row_end, int col_end, int is_bg, int has_color,
+                     unsigned char red, unsigned char green,
+                     unsigned char blue)
+{
 	undo_begin(ui);
 	for (int row = row_start; row <= row_end; row++) {
 		for (int col = col_start; col <= col_end; col++) {
@@ -107,22 +176,31 @@ apply_style_to_selection(UI *ui, int is_bg, int has_color,
 static void
 run_color(UI *ui, char *argv[], int argc, int is_bg)
 {
-	const char *usage = is_bg ? "error: use :bg #rgb, #rrggbb, or none"
-	                          : "error: use :fg #rgb, #rrggbb, or none";
+	const char *usage = is_bg ? "error: use :bg <color|#rgb|#rrggbb|none> [range]"
+	                          : "error: use :fg <color|#rgb|#rrggbb|none> [range]";
 	unsigned char red = 0;
 	unsigned char green = 0;
 	unsigned char blue = 0;
 	int has_color = 0;
+	int row0, col0, row1, col1;
+	int arg_count;
 
-	if (argc == 2 && strcmp(argv[1], "none") == 0) {
+	if (argc >= 2 && strcmp(argv[1], "none") == 0) {
 		has_color = 0;
-	} else if (argc == 2 && parse_hex_color(argv[1], &red, &green, &blue) == 0) {
+	} else if (argc >= 2 && parse_color(argv[1], &red, &green, &blue) == 0) {
 		has_color = 1;
 	} else {
 		set_status(ui, usage);
 		return;
 	}
-	apply_style_to_selection(ui, is_bg, has_color, red, green, blue);
+	arg_count = command_target_range(ui, argv, argc, 2,
+	                                 &row0, &col0, &row1, &col1);
+	if (arg_count != 2) {
+		set_status(ui, usage);
+		return;
+	}
+	apply_style_to_range(ui, row0, col0, row1, col1,
+	                     is_bg, has_color, red, green, blue);
 	set_status(ui, "");
 }
 
@@ -422,29 +500,6 @@ run_sort(UI *ui, const char *key_ref, const char *table_ref, int descending)
 	free(order);
 }
 
-static int
-command_target_range(UI *ui, char *argv[], int argc,
-                     int data_arg_count, int *row0, int *col0,
-                     int *row1, int *col1)
-{
-	if (argc > data_arg_count) {
-		const char *last = argv[argc - 1];
-		const char *end = NULL;
-		int row, col;
-
-		if (parse_range(last, row0, col0, row1, col1) == 0)
-			return argc - 1;
-		if (parse_cell_ref(last, &end, &row, &col) == 0 && end && *end == '\0') {
-			*row0 = *row1 = row;
-			*col0 = *col1 = col;
-			return argc - 1;
-		}
-	}
-	selection_bounds(ui, ui->command_return_mode == MODE_VISUAL,
-	                 row0, col0, row1, col1);
-	return argc;
-}
-
 static unsigned long long rng_state = 0;
 
 void
@@ -625,30 +680,38 @@ run_today(UI *ui, char *argv[], int argc)
 }
 
 static int
-parse_hidden_args(char *argv[], int argc, int *is_row,
+parse_hidden_args(UI *ui, char *argv[], int argc, int *is_row,
                   int *row0, int *row1, int *col0, int *col1)
 {
-	int start_row;
-	int start_col;
-	int end_row;
-	int end_col;
+	int r0, c0, r1, c1;
+	int arg_count;
 
-	if (argc != 3)
+	if (argc != 2 && argc != 3)
 		return -1;
-	if (strcmp(argv[1], "row") == 0) {
+	if (strcmp(argv[1], "row") == 0)
 		*is_row = 1;
-		if (parse_row_range(argv[2], row0, row1) == 0)
-			return 0;
-		if (parse_range(argv[2], row0, &start_col, row1, &end_col) == 0)
-			return 0;
-	} else if (strcmp(argv[1], "col") == 0) {
+	else if (strcmp(argv[1], "col") == 0)
 		*is_row = 0;
-		if (parse_column_range(argv[2], col0, col1) == 0)
+	else
+		return -1;
+
+	if (argc == 3) {
+		if (*is_row && parse_row_range(argv[2], row0, row1) == 0)
 			return 0;
-		if (parse_range(argv[2], &start_row, col0, &end_row, col1) == 0)
+		if (!*is_row && parse_column_range(argv[2], col0, col1) == 0)
 			return 0;
 	}
-	return -1;
+	arg_count = command_target_range(ui, argv, argc, 2, &r0, &c0, &r1, &c1);
+	if (arg_count != 2)
+		return -1;
+	if (*is_row) {
+		*row0 = r0;
+		*row1 = r1;
+	} else {
+		*col0 = c0;
+		*col1 = c1;
+	}
+	return 0;
 }
 
 static int
@@ -749,22 +812,26 @@ run_filter(UI *ui, char *argv[], int argc)
 	int range_row1;
 	unsigned char *before;
 
-	if (argc != 4 && argc != 5 ||
+	if ((argc != 4 && argc != 5) ||
 	    parse_column_range(argv[1], &col0, &col1) != 0 ||
 	    parse_filter_op(argv[2], &op) != 0) {
 		set_status(ui, usage);
 		return;
 	}
 	value = argv[3];
-	if (argc == 5 &&
-	    parse_range(argv[4], &row0, &range_col0, &row1, &range_col1) != 0) {
-		set_status(ui, usage);
-		return;
-	}
-	if (argc == 5)
+	if (argc == 5) {
+		int arg_count = command_target_range(ui, argv, argc, 4,
+		                                     &row0, &range_col0,
+		                                     &row1, &range_col1);
+
+		if (arg_count != 4) {
+			set_status(ui, usage);
+			return;
+		}
 		sheet_filter_set_range(ui->sheet, row0, range_col0, row1, range_col1);
-	else
+	} else {
 		sheet_filter_set_range(ui->sheet, 0, col0, MAX_ROW, col1);
+	}
 	for (int col = col0; col <= col1; col++)
 		sheet_filter_add(ui->sheet, col, op, value);
 	range_row0 = ui->sheet->filters.row0;
@@ -789,11 +856,14 @@ run_filter(UI *ui, char *argv[], int argc)
 static void
 run_filter_ui(UI *ui, char *argv[], int argc)
 {
-	const char *usage = "error: use :filterui <table-range>";
+	const char *usage = "error: use :filterui [table-range]";
 	int row0, col0, row1, col1;
 	int criteria_row;
+	int arg_count;
 
-	if (argc != 2 || parse_range(argv[1], &row0, &col0, &row1, &col1) != 0) {
+	arg_count = command_target_range(ui, argv, argc, 1,
+	                                 &row0, &col0, &row1, &col1);
+	if (arg_count != 1) {
 		set_status(ui, usage);
 		return;
 	}
@@ -867,10 +937,111 @@ run_filter_list(UI *ui, int argc)
 	set_status(ui, message);
 }
 
+#define RANGE_COL_NAME_SIZE 16
+
+/* Leading argument count for commands accepting an optional trailing range.
+   Returns -1 for commands that do not take a target range. */
+static int
+command_range_data_args(const char *name, char *argv[], int argc)
+{
+	if (strcmp(name, "bg") == 0 || strcmp(name, "fg") == 0 ||
+	    strcmp(name, "hide") == 0 || strcmp(name, "show") == 0)
+		return 2;
+	if (strcmp(name, "rand") == 0 || strcmp(name, "sort") == 0)
+		return 3;
+	if (strcmp(name, "filter") == 0)
+		return 4;
+	if (strcmp(name, "fill") == 0) {
+		const char *end = NULL;
+		int row, col;
+
+		if (argc == 3 && parse_range(argv[2], &row, &col, &row, &col) != 0 &&
+		    !(parse_cell_ref(argv[2], &end, &row, &col) == 0 &&
+		      end && *end == '\0'))
+			return 3;
+		return 2;
+	}
+	if (strcmp(name, "select") == 0 || strcmp(name, "filterui") == 0 ||
+	    strcmp(name, "today") == 0)
+		return 1;
+	return -1;
+}
+
+/* In Visual mode, append the selection as the last argument unless the user
+   already supplied an explicit range. Explicit range > Visual > current cell.
+   range_text must outlive command_execute's use of argv. */
+static void
+append_visual_range_arg(UI *ui, char *argv[], int *argc,
+                        char *range_text, size_t range_size)
+{
+	char start_col[RANGE_COL_NAME_SIZE];
+	char end_col[RANGE_COL_NAME_SIZE];
+	int data_args;
+	int row0, col0, row1, col1;
+
+	if (*argc <= 0 || *argc >= COMMAND_MAX_ARGS - 1 ||
+	    ui->command_return_mode != MODE_VISUAL)
+		return;
+	data_args = command_range_data_args(argv[0], argv, *argc);
+	if (data_args <= 0 || *argc != data_args)
+		return;
+	selection_bounds(ui, 1, &row0, &col0, &row1, &col1);
+	col_to_name(col0, start_col, sizeof(start_col));
+	col_to_name(col1, end_col, sizeof(end_col));
+	snprintf(range_text, range_size, "%s%d:%s%d",
+	         start_col, row0 + 1, end_col, row1 + 1);
+	argv[(*argc)++] = range_text;
+}
+
+/* Parses a partially typed :bg/:fg command without touching the UI or sheet,
+ * for real-time color preview. Uses the same target range resolution as
+ * command_execute (explicit range > Visual selection > current cell). */
+int
+command_color_preview(const UI *ui, int *row0, int *col0, int *row1, int *col1,
+                      int *is_bg, int *has_color,
+                      unsigned char *red, unsigned char *green,
+                      unsigned char *blue)
+{
+	char buf[EDITBUF_SIZE];
+	char *argv[COMMAND_MAX_ARGS];
+	int argc;
+
+	if (ui->mode != MODE_COMMAND)
+		return 0;
+	memcpy(buf, ui->commandbuf, sizeof(buf));
+	buf[sizeof(buf) - 1] = '\0';
+	argc = split_args(buf, argv, COMMAND_MAX_ARGS);
+	if (argc < 2 || argc > 3)
+		return 0;
+	if (strcmp(argv[0], "bg") == 0)
+		*is_bg = 1;
+	else if (strcmp(argv[0], "fg") == 0)
+		*is_bg = 0;
+	else
+		return 0;
+
+	if (strcmp(argv[1], "none") == 0) {
+		*has_color = 0;
+	} else if (parse_color(argv[1], red, green, blue) == 0) {
+		*has_color = 1;
+	} else {
+		return 0;
+	}
+	if (argc == 3) {
+		if (parse_range_or_cell(argv[2], row0, col0, row1, col1) != 0)
+			return 0;
+	} else {
+		selection_bounds(ui, ui->command_return_mode == MODE_VISUAL,
+		                 row0, col0, row1, col1);
+	}
+	return 1;
+}
+
 void
 command_execute(UI *ui)
 {
 	char *argv[COMMAND_MAX_ARGS];
+	char visual_range[RANGE_COL_NAME_SIZE * 2 + 32];
 	int argc;
 
 	command_history_add(ui, ui->commandbuf);
@@ -882,6 +1053,8 @@ command_execute(UI *ui)
 		command_clear(ui);
 		return;
 	}
+	append_visual_range_arg(ui, argv, &argc,
+	                        visual_range, sizeof(visual_range));
 	if (argc == 0) {
 		set_status(ui, "");
 	} else if (strcmp(argv[0], "bg") == 0) {
@@ -903,12 +1076,14 @@ command_execute(UI *ui)
 		}
 	} else if (strcmp(argv[0], "select") == 0) {
 		int row0, col0, row1, col1;
+		int arg_count = command_target_range(ui, argv, argc, 1,
+		                                     &row0, &col0, &row1, &col1);
 
-		if (argc == 2 && parse_range(argv[1], &row0, &col0, &row1, &col1) == 0) {
+		if (arg_count == 1) {
 			select_range(ui, row0, col0, row1, col1);
 			set_status(ui, "");
 		} else {
-			set_status(ui, "error: use :select A1:B2");
+			set_status(ui, "error: use :select [A1:B2]");
 		}
 	} else if (strcmp(argv[0], "hide") == 0 || strcmp(argv[0], "show") == 0) {
 		int hide = strcmp(argv[0], "hide") == 0;
@@ -918,10 +1093,10 @@ command_execute(UI *ui)
 		int col0 = 0;
 		int col1 = 0;
 
-		if (parse_hidden_args(argv, argc, &is_row,
+		if (parse_hidden_args(ui, argv, argc, &is_row,
 		                      &row0, &row1, &col0, &col1) != 0) {
-			set_status(ui, hide ? "error: use :hide row|col <range>"
-			                    : "error: use :show row|col <range>");
+			set_status(ui, hide ? "error: use :hide row|col [range]"
+			                    : "error: use :show row|col [range]");
 		} else {
 			set_hidden_range(ui, is_row, row0, row1, col0, col1, hide);
 			set_status(ui, "");
