@@ -6,7 +6,7 @@
 
 The interface is built directly on `termios` and ANSI escape sequences.
 
-**Current version:** `0.1.0-alpha.2`
+**Current version:** `0.1.0-alpha.3`
 
 ## Features
 
@@ -506,7 +506,7 @@ Cell values and formula dependencies are recalculated when the file is loaded.
 
 ## Recent development
 
-The `0.1.0-alpha.2` release includes several improvements to the spreadsheet engine and terminal interaction.
+The `0.1.0-alpha.3` release includes several improvements to the spreadsheet engine and terminal interaction.
 
 Highlights:
 

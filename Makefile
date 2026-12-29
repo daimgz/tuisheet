@@ -44,7 +44,7 @@ uninstall:
 dist: clean
 	mkdir -p ${BIN}-${VERSION}
 	cp -R Makefile README.md LICENSE config.def.h config.mk ${SRC} ${HDR} \
-		examples patches test ${BIN}-${VERSION}
+		patches test ${BIN}-${VERSION}
 	tar -cf ${BIN}-${VERSION}.tar ${BIN}-${VERSION}
 	gzip -f ${BIN}-${VERSION}.tar
 	rm -rf ${BIN}-${VERSION}
