@@ -140,6 +140,12 @@ ui_clamp_view(UI *ui)
 		ui->cur_col = next_col;
 	}
 
+	/* Wheel scrolling moves the view without moving the cursor; only follow
+	 * the cursor again once it actually changes. */
+	if (ui->cur_row == ui->view_follow_row &&
+	    ui->cur_col == ui->view_follow_col)
+		return;
+
 	if (ui->cur_row < ui->view_row)
 		ui->view_row = ui->cur_row;
 	if (ui->cur_col < ui->view_col)
@@ -175,6 +181,70 @@ ui_clamp_view(UI *ui)
 
 	ui->view_row = MIN(MAX(ui->view_row, 0), MAX_ROW);
 	ui->view_col = MIN(MAX(ui->view_col, 0), MAX_COL);
+	ui->view_follow_row = ui->cur_row;
+	ui->view_follow_col = ui->cur_col;
+}
+
+#define SCROLL_ROW_STEP 3
+#define SCROLL_COL_STEP 1
+
+static void
+scroll_view_rows(UI *ui, int delta)
+{
+	int step = delta > 0 ? 1 : -1;
+	int remaining = delta > 0 ? delta : -delta;
+	int row = ui->view_row;
+
+	while (remaining > 0) {
+		int next = row + step;
+
+		if (next < 0 || next > MAX_ROW)
+			break;
+		row = next;
+		if (!sheet_is_row_hidden(ui->sheet, row))
+			remaining--;
+	}
+	ui->view_row = row;
+}
+
+static void
+scroll_view_cols(UI *ui, int delta)
+{
+	int step = delta > 0 ? 1 : -1;
+	int remaining = delta > 0 ? delta : -delta;
+	int col = ui->view_col;
+
+	while (remaining > 0) {
+		int next = col + step;
+
+		if (next < 0 || next > MAX_COL)
+			break;
+		col = next;
+		if (!sheet_is_col_hidden(ui->sheet, col))
+			remaining--;
+	}
+	ui->view_col = col;
+}
+
+static void
+handle_scroll(UI *ui, Key *key)
+{
+	switch (key->type) {
+	case KEY_SCROLL_UP:
+		scroll_view_rows(ui, -SCROLL_ROW_STEP);
+		break;
+	case KEY_SCROLL_DOWN:
+		scroll_view_rows(ui, SCROLL_ROW_STEP);
+		break;
+	case KEY_SCROLL_LEFT:
+		scroll_view_cols(ui, -SCROLL_COL_STEP);
+		break;
+	case KEY_SCROLL_RIGHT:
+		scroll_view_cols(ui, SCROLL_COL_STEP);
+		break;
+	default:
+		break;
+	}
 }
 
 static void
@@ -2145,6 +2215,12 @@ ui_run(UI *ui)
 			break;
 		if (key.type == KEY_NONE)
 			continue;
+		if (key.type == KEY_SCROLL_UP || key.type == KEY_SCROLL_DOWN ||
+		    key.type == KEY_SCROLL_LEFT || key.type == KEY_SCROLL_RIGHT) {
+			handle_scroll(ui, &key);
+			render_ui(ui);
+			continue;
+		}
 		clear_status(ui);
 
 		switch (ui->mode) {

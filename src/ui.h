@@ -83,6 +83,10 @@ typedef struct {
 	int cur_col;
 	int view_row;
 	int view_col;
+	/* cursor position at the last view follow; wheel scrolling leaves it set
+	 * so the view stays where the user scrolled until the cursor moves */
+	int view_follow_row;
+	int view_follow_col;
 
 	/* visual selection */
 	int anchor_row;
