@@ -42,7 +42,7 @@ dist: clean
 	mkdir -p ${BIN}-${VERSION}
 	cp -R Makefile README.md LICENSE config.def.h config.mk ${SRC} \
 		src/term.h src/cell.h src/sheet.h src/formula.h src/formula_functions.h src/file.h src/edit.h src/render.h src/commands.h src/date.h src/ui.h src/ui_internal.h src/util.h \
-		patches test ${BIN}-${VERSION}
+		examples patches test ${BIN}-${VERSION}
 	tar -cf ${BIN}-${VERSION}.tar ${BIN}-${VERSION}
 	gzip -f ${BIN}-${VERSION}.tar
 	rm -rf ${BIN}-${VERSION}

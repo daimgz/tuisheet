@@ -8,8 +8,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef APP_VERSION
+#define APP_VERSION "unknown"
+#endif
+
 static const char *APP_NAME = "tuisheet";
-static const char *APP_VERSION = "0.1.0-alpha.1";
 
 static void
 usage(void)
