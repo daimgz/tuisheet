@@ -2,7 +2,7 @@
 
 Minimalist terminal spreadsheet in C99 + POSIX. No ncurses: `termios` + ANSI.
 
-Status: **0.1.0-alpha.1** (first alpha).
+Status: **0.1.0-alpha.2** (second alpha).
 
 ## Build
 
@@ -34,8 +34,10 @@ Legacy `.tsh` files are also loaded for compatibility. Saving without a file nam
 - **Normal** (initial): arrows/Enter/Tab move the selection; `Page Up`/`Page Down` move one visible page and `Shift+Page Up/Down` extends the selection. `i` edits the cell (empty buffer), `e` edits the current cell content, `=` starts a formula in reference-pick mode, `v` enters Visual, and `Shift+I` enters Rapid Entry. `y` copies, `d` cuts, `p` pastes formulas/values normally, and `P` pastes literal displayed values. `/` searches, `n`/`N` next/prev match. `u` undo, `U` redo. `:` enters command mode. `c>`/`c<` changes current column width. `Ctrl-S` saves, `Ctrl-Q` quits.
 - **Rapid**: entered from Normal with `Shift+I`. `[RAPID]` keeps the spreadsheet in continuous-entry mode; any printable key starts editing a cell (`=` opens `[INSERT:REF]` immediately, as in Normal), `Enter` confirms and moves down, `Tab` confirms and moves right, and `Esc` returns to Normal. An `Esc` inside Insert from Rapid cancels only the edit and returns to `[RAPID]`. Shift+arrows and Shift+Page Up/Down enter/extend Visual and return to Rapid when Visual closes.
 - **Insert** (edit): entered from Normal (`i` / `e` / `=`) or automatically in Rapid when typing. `Enter` commits and moves down, `Tab` commits and moves right, `Esc` cancels and returns to Normal or Rapid depending on the entry mode. `Shift+Tab` toggles `[INSERT:REF]` / `[INSERT:EDIT]`; in `[INSERT:EDIT]` auto reference pick is disabled so you can type literal characters such as `$` (press `Shift+Tab` again to pick a reference with arrows). In `[INSERT:REF]` arrows pick cell references and Shift+arrows extend ranges. Page Up/Down moves the reference point one page.
-- **Visual**: `v` or Shift+arrows anchors/extends the selection; arrows extend it and Page Up/Down move one page. `y`/`d` copy/cut the selection, `p` pastes formula/values, and `P` pastes literal values. Copy paste tiles the clipboard across the whole destination range and shifts relative formula references per tile; cut paste moves the copied block once. `/` searches; `:` runs commands on the selection; `Esc` returns to Normal or Rapid when Visual was entered from Rapid.
-- **Command**: `:rand min max [range]` fills integers in a range, `:fill value [step] [range]` repeats or creates a numeric/formula series, `:today [range]` inserts today's ISO date. `:goto A1` moves the cursor, `:select A1:B2` creates a Visual selection, `:hide row 2:4` / `:hide col B:D` hide rows or columns, and `:show row 2:4` / `:show col B:D` restore them. Hide/show participate in Undo/Redo. `:sort asc|desc <key-range> <table-range>` sorts a table stably. `Shift+Tab` toggles `[COMMAND]`/`[COMMAND:REF]`; in REF mode arrows and Shift+arrows select coordinates/ranges and Page Up/Down moves one page. Backspace deletes backward and Delete deletes forward. `:bg #fff` / `:bg #ffffff` and `:fg #fff` set background/text colors for the current cell or Visual selection; `:bg none` / `:fg none` clear them. `:w`, `:q`, and `:wq` save and quit. `Esc` cancels. Up/Down browses command history.
+- **Visual**: `v` or Shift+arrows anchors/extends the selection; arrows extend it, and Page Up/Down or Shift+Page Up/Down move one page. `y`/`d` copy/cut the selection, `p` pastes formula/values, and `P` pastes literal values. Copy paste tiles the clipboard across the whole destination range and shifts relative formula references per tile; cut paste moves the copied block once. `/` searches; `:` runs commands on the selection; `Esc` returns to Normal or Rapid when Visual was entered from Rapid.
+- **Command**: `:rand min max [range]` fills integers in a range, `:fill value [step] [range]` repeats or creates a numeric/formula series, `:today [range]` inserts today's ISO date. `:goto A1` moves the cursor, `:select A1:B2` creates a Visual selection, `:hide row 2:4` / `:hide col B:D` hide rows or columns, and `:show row 2:4` / `:show col B:D` restore them. Hide/show participate in Undo/Redo and are saved in the file. `:sort asc|desc <key-range> <table-range>` sorts a table stably (the key range must be inside the table). `:filter <col> <op> <value> [range]` adds a fixed filter rule (operators: `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `starts`, `ends`, `blank`, `notblank`), `:filterui [table-range]` uses the cells on row `row0 - 1` (same columns) as live criteria, `:filterlist` shows the number of active rules, and `:filteroff` clears the rules and the UI criteria cells while restoring rows. Active filters are not persisted on save. `Shift+Tab` toggles `[COMMAND]`/`[COMMAND:REF]`; in REF mode arrows and Shift+arrows select coordinates/ranges and Page Up/Down moves one page. Backspace deletes backward and Delete deletes forward. `:bg`/`:fg` accept named colors (from `NAMED_COLORS` in `config.def.h`, e.g. `red`, `litred`, `darkblue`), `#rgb`, `#rrggbb`, or `none` to use the configured default cell color (`STYLE_DEFAULT_BG`/`STYLE_DEFAULT_FG`, white/black by default; comment them out for the terminal default). Colors are previewed in real time while typing `:bg`/`:fg`, in Normal and Visual mode, without modifying the sheet until `Enter`. `:w`, `:q`, and `:wq` save and quit. `Esc` cancels. Up/Down browses command history.
+
+  Range-taking commands use the same target priority: an explicit trailing range wins, otherwise Visual selection supplies the range (`:bg`, `:fg`, `:hide`, `:show`, `:rand`, `:sort`, `:filter`, `:fill`, `:select`, `:filterui`, `:today`), otherwise the command applies to the current cell. The Visual selection stays highlighted while typing `:`.
 The formula bar sits at the top, like in Excel:
 
 ```text
@@ -58,6 +60,9 @@ Terminal mouse is supported with SGR mouse reporting. A click selects a cell; dr
 
 ## Recent features
 
+- Live filtering with `:filter`, `:filterui` (criteria cells on the row above the table), `:filterlist`, and `:filteroff`; hidden rows are persisted and participate in Undo/Redo.
+- Named colors in `config.def.h` (`NAMED_COLORS`) plus configurable default cell background/foreground (`STYLE_DEFAULT_BG`/`STYLE_DEFAULT_FG`, Excel-classic white/black by default) with real-time `:bg`/`:fg` color preview while typing, in Normal and Visual mode.
+- Visual selection implicitly supplies the trailing range for all range-taking commands (explicit range > Visual > current cell), while keeping the selection visible in `:` mode.
 - Stable row sorting with `:sort asc|desc <key-range> <table-range>`; the key must be one column inside the table. Styles move with rows and formulas are remapped to keep references correct.
 - Range selection helpers with `:goto` and `:select`, plus Visual range commands for colors and copying.
 - Excel-like clipboard tiling: copy a block, select a larger destination range, and press `p` to repeat the block and adjust relative formula references for each tile. Cutting remains a single move.
@@ -69,6 +74,10 @@ Terminal mouse is supported with SGR mouse reporting. A click selects a cell; dr
 - Command REF mode with `[COMMAND]`/`[COMMAND:REF]` and range insertion.
 - Visual range coordinates shown in the formula bar.
 - Range-fill commands: `:rand`, `:fill`, and `:today`.
+
+## Example sheet
+
+`examples/demo.tsheet` is a ready-to-use `.tsheet` file with a small product table, formulas, a criteria row, and colored headers. See `examples/README.md` for a list of commands to try.
 
 ## File format
 
