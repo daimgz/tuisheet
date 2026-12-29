@@ -1755,6 +1755,14 @@ handle_visual_key(UI *ui, Key *key)
 	}
 	if (handle_shift_arrow(ui, key))
 		return;
+	if (key->type == KEY_PAGE_UP || key->type == KEY_SHIFT_PAGE_UP) {
+		move_page(ui, -1);
+		return;
+	}
+	if (key->type == KEY_PAGE_DOWN || key->type == KEY_SHIFT_PAGE_DOWN) {
+		move_page(ui, 1);
+		return;
+	}
 	if (is_arrow(key->type))
 		move_cur(ui,
 		         key->type == KEY_UP ? -1 : (key->type == KEY_DOWN ? 1 : 0),
