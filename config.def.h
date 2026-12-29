@@ -26,58 +26,138 @@
 /* terminal */
 #define OUTBUF_SIZE     8192
 
-#define STYLE_HEADER_BOLD "\x1b[48;2;73;73;73m\x1b[38;2;255;255;255m"
-#define STYLE_ACTIVE      "\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
-#define STYLE_ACTIVE_BOLD "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
-#define STYLE_ACTIVE_SELECTED_BOLD "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
-#define STYLE_SELECTED    "\x1b[48;2;58;93;193m\x1b[38;2;255;255;255m"
-#define STYLE_BAR          "\x1b[48;2;45;45;45m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_NORMAL  "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_VISUAL  "\x1b[1m\x1b[48;2;102;50;122m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_INSERT  "\x1b[1m\x1b[48;2;21;77;39m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_RAPID   "\x1b[1m\x1b[48;2;181;99;29m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_COMMAND "\x1b[1m\x1b[48;2;36;36;36m\x1b[38;2;255;255;255m"
+/* Theme selection: uncomment to enable dark mode */
+ /*#define THEME_DARK*/
 
-/* default cell background/foreground (used by :bg none / :fg none and cells
- * without an explicit color); comment out either one to use the terminal's
- * own default color for that component */
-#define STYLE_DEFAULT_BG   "\x1b[48;2;255;255;255m"
-#define STYLE_DEFAULT_FG   "\x1b[38;2;0;0;0m"
+#ifdef THEME_DARK
 
-/* named colors accepted by :bg and :fg, in addition to #rgb/#rrggbb/none;
- * names are matched case-insensitively, ignoring '_' and '-' */
+/* ================================================
+ * DARK THEME — Google Workspace inspired
+ * ================================================ */
+
+#define STYLE_HEADER_BOLD \
+    "\x1b[1m\x1b[48;2;48;52;58m\x1b[38;2;220;224;230m"
+
+#define STYLE_ACTIVE \
+    "\x1b[1m\x1b[48;2;67;125;100m\x1b[38;2;255;255;255m"
+    /*"\x1b[48;2;49;65;60m\x1b[38;2;190;235;210m"*/
+
+#define STYLE_ACTIVE_BOLD \
+    "\x1b[1m\x1b[48;2;67;125;100m\x1b[38;2;255;255;255m"
+    /*"\x1b[1m\x1b[48;2;55;78;67m\x1b[38;2;210;245;225m"*/
+
+#define STYLE_ACTIVE_SELECTED_BOLD \
+    "\x1b[1m\x1b[48;2;67;125;100m\x1b[38;2;255;255;255m"
+
+#define STYLE_SELECTED \
+    "\x1b[48;2;55;69;82m\x1b[38;2;220;232;245m"
+
+#define STYLE_BAR \
+    "\x1b[48;2;32;35;40m\x1b[38;2;205;210;218m"
+
+#define STYLE_DEFAULT_BG \
+    "\x1b[48;2;32;35;40m"
+
+#define STYLE_DEFAULT_FG \
+    "\x1b[38;2;225;228;234m"
+
+#define STYLE_MODE_NORMAL \
+    "\x1b[1m\x1b[48;2;52;110;83m\x1b[38;2;255;255;255m"
+
+#define STYLE_MODE_VISUAL \
+    "\x1b[1m\x1b[48;2;112;91;155m\x1b[38;2;255;255;255m"
+
+#define STYLE_MODE_INSERT \
+    "\x1b[1m\x1b[48;2;40;119;105m\x1b[38;2;255;255;255m"
+
+#define STYLE_MODE_RAPID \
+    "\x1b[1m\x1b[48;2;166;105;48m\x1b[38;2;255;255;255m"
+
+#define STYLE_MODE_COMMAND \
+    "\x1b[1m\x1b[48;2;65;70;79m\x1b[38;2;245;246;250m"
+
+#else
+
+/* ================================================
+ * LIGHT THEME — Google Workspace inspired
+ * ================================================ */
+
+#define STYLE_HEADER_BOLD \
+    "\x1b[1m\x1b[48;2;241;243;244m\x1b[38;2;60;64;67m"
+
+#define STYLE_ACTIVE \
+    "\x1b[1m\x1b[48;2;52;120;83m\x1b[38;2;255;255;255m"
+    /*"\x1b[48;2;232;245;233m\x1b[38;2;32;80;45m"*/
+
+#define STYLE_ACTIVE_BOLD \
+    "\x1b[1m\x1b[48;2;52;120;83m\x1b[38;2;255;255;255m"
+    /*"\x1b[1m\x1b[48;2;220;240;224m\x1b[38;2;24;90;48m"*/
+
+#define STYLE_ACTIVE_SELECTED_BOLD \
+    "\x1b[1m\x1b[48;2;52;120;83m\x1b[38;2;255;255;255m"
+
+#define STYLE_SELECTED \
+    "\x1b[48;2;225;237;247m\x1b[38;2;45;65;85m"
+
+#define STYLE_BAR \
+    "\x1b[48;2;245;246;247m\x1b[38;2;70;75;80m"
+
+#define STYLE_DEFAULT_BG \
+    "\x1b[48;2;255;255;255m"
+
+#define STYLE_DEFAULT_FG \
+    "\x1b[38;2;32;33;36m"
+
+#define STYLE_MODE_NORMAL \
+    "\x1b[1m\x1b[48;2;52;120;83m\x1b[38;2;255;255;255m"
+
+#define STYLE_MODE_VISUAL \
+    "\x1b[1m\x1b[48;2;112;91;155m\x1b[38;2;255;255;255m"
+
+#define STYLE_MODE_INSERT \
+    "\x1b[1m\x1b[48;2;40;119;105m\x1b[38;2;255;255;255m"
+
+#define STYLE_MODE_RAPID \
+    "\x1b[1m\x1b[48;2;190;112;35m\x1b[38;2;255;255;255m"
+
+#define STYLE_MODE_COMMAND \
+    "\x1b[1m\x1b[48;2;65;70;79m\x1b[38;2;255;255;255m"
+
+#endif
+
+/* Named colors */
 #define NAMED_COLORS \
-	{ "black",          0,   0,   0   }, \
-	{ "white",          255, 255, 255 }, \
-	{ "gray",           128, 128, 128 }, \
-	{ "grey",           128, 128, 128 }, \
-	{ "darkgray",       64,  64,  64  }, \
-	{ "darkgrey",       64,  64,  64  }, \
-	{ "lightgray",      211, 211, 211 }, \
-	{ "lightgrey",      211, 211, 211 }, \
-	{ "red",            255, 0,   0   }, \
-	{ "darkred",        128, 0,   0   }, \
-	{ "lightred",       255, 153, 153 }, \
-	{ "ltred",          255, 153, 153 }, \
-	{ "litred",         255, 153, 153 }, \
-	{ "green",          0,   128, 0   }, \
-	{ "darkgreen",      0,   100, 0   }, \
-	{ "lightgreen",     144, 238, 144 }, \
-	{ "blue",           0,   0,   255 }, \
-	{ "darkblue",       0,   0,   128 }, \
-	{ "lightblue",      173, 216, 230 }, \
-	{ "ltblue",         173, 216, 230 }, \
-	{ "yellow",         255, 255, 0   }, \
-	{ "lightyellow",    255, 255, 153 }, \
-	{ "cyan",           0,   255, 255 }, \
-	{ "lightcyan",      224, 255, 255 }, \
-	{ "magenta",        255, 0,   255 }, \
-	{ "lightmagenta",   255, 153, 255 }, \
-	{ "orange",         255, 165, 0   }, \
-	{ "lightorange",    255, 204, 153 }, \
-	{ "purple",         128, 0,   128 }, \
-	{ "lightpurple",    216, 191, 216 }, \
-	{ "pink",           255, 192, 203 }, \
-	{ "brown",          165, 42,  42  }
+    { "black",          0,   0,   0   }, \
+    { "white",          255, 255, 255 }, \
+    { "gray",           128, 128, 128 }, \
+    { "grey",           128, 128, 128 }, \
+    { "darkgray",       64,  72,  67  }, \
+    { "darkgrey",       64,  72,  67  }, \
+    { "lightgray",      232, 237, 233 }, \
+    { "lightgrey",      232, 237, 233 }, \
+    { "red",            220, 53,  69  }, \
+    { "darkred",        153, 27,  27  }, \
+    { "lightred",       255, 218, 218 }, \
+    { "ltred",           255, 218, 218 }, \
+    { "litred",          255, 218, 218 }, \
+    { "green",          16,  124, 65  }, \
+    { "darkgreen",      0,   91,  46  }, \
+    { "lightgreen",     217, 240, 225 }, \
+    { "blue",           40,  110, 190 }, \
+    { "darkblue",       30,  75,  135 }, \
+    { "lightblue",      214, 232, 250 }, \
+    { "ltblue",         214, 232, 250 }, \
+    { "yellow",         255, 193, 7   }, \
+    { "lightyellow",    255, 245, 204 }, \
+    { "cyan",           0,   150, 160 }, \
+    { "lightcyan",      210, 242, 242 }, \
+    { "magenta",        180, 80,  160 }, \
+    { "lightmagenta",   245, 220, 240 }, \
+    { "orange",         230, 126, 34  }, \
+    { "lightorange",    255, 232, 204 }, \
+    { "purple",         112, 76,  160 }, \
+    { "lightpurple",    230, 220, 245 }, \
+    { "pink",           245, 190, 210 }, \
+    { "brown",          140, 90,  55  }
 
 #endif
