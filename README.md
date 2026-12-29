@@ -75,10 +75,6 @@ Terminal mouse is supported with SGR mouse reporting. A click selects a cell; dr
 - Visual range coordinates shown in the formula bar.
 - Range-fill commands: `:rand`, `:fill`, and `:today`.
 
-## Example sheet
-
-`examples/demo.tsheet` is a ready-to-use `.tsheet` file with a small product table, formulas, a criteria row, and colored headers. See `examples/README.md` for a list of commands to try.
-
 ## File format
 
 Compact binary format (`.tsheet`), versioned, little-endian, sparse (only non-empty cells). Legacy `.tsh` files remain load-compatible:
