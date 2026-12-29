@@ -3,22 +3,12 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "config.h"
 
 #define FORMULA_BAR_ROW  0
 #define HEADER_ROW       1
 #define GRID_START_ROW   2
 
-#define STYLE_HEADER_BOLD "\x1b[48;2;73;73;73m\x1b[38;2;255;255;255m"
-#define STYLE_ACTIVE      "\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
-#define STYLE_ACTIVE_BOLD "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
-#define STYLE_ACTIVE_SELECTED_BOLD "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
-#define STYLE_SELECTED    "\x1b[48;2;58;93;193m\x1b[38;2;255;255;255m"
-#define STYLE_BAR          "\x1b[48;2;45;45;45m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_NORMAL  "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_VISUAL  "\x1b[1m\x1b[48;2;125;75;180m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_INSERT  "\x1b[1m\x1b[48;2;46;125;50m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_RAPID   "\x1b[1m\x1b[48;2;238;145;28m\x1b[38;2;255;255;255m"
-#define STYLE_MODE_COMMAND "\x1b[1m\x1b[48;2;115;115;115m\x1b[38;2;255;255;255m"
 #define STYLE_RESET        "\x1b[0m"
 
 #define COLNAME_BUF_SIZE    16

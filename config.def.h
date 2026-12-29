@@ -26,30 +26,58 @@
 /* terminal */
 #define OUTBUF_SIZE     8192
 
-/* header and active selection colors */
-#define HEADER_RED      73
-#define HEADER_GREEN    73
-#define HEADER_BLUE     73
-#define HEADER_TEXT_RED   255
-#define HEADER_TEXT_GREEN 255
-#define HEADER_TEXT_BLUE  255
-#define ACTIVE_RED      21
-#define ACTIVE_GREEN    83
-#define ACTIVE_BLUE     158
-#define SELECTED_RED      58
-#define SELECTED_GREEN    93
-#define SELECTED_BLUE     193
-#define BAR_RED           45
-#define BAR_GREEN         45
-#define BAR_BLUE          45
-#define MODE_INSERT_RED     46
-#define MODE_INSERT_GREEN  125
-#define MODE_INSERT_BLUE    50
-#define MODE_COMMAND_RED   115
-#define MODE_COMMAND_GREEN 115
-#define MODE_COMMAND_BLUE  115
-#define MODE_VISUAL_RED    125
-#define MODE_VISUAL_GREEN   75
-#define MODE_VISUAL_BLUE   180
+#define STYLE_HEADER_BOLD "\x1b[48;2;73;73;73m\x1b[38;2;255;255;255m"
+#define STYLE_ACTIVE      "\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
+#define STYLE_ACTIVE_BOLD "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
+#define STYLE_ACTIVE_SELECTED_BOLD "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
+#define STYLE_SELECTED    "\x1b[48;2;58;93;193m\x1b[38;2;255;255;255m"
+#define STYLE_BAR          "\x1b[48;2;45;45;45m\x1b[38;2;255;255;255m"
+#define STYLE_MODE_NORMAL  "\x1b[1m\x1b[48;2;21;83;158m\x1b[38;2;255;255;255m"
+#define STYLE_MODE_VISUAL  "\x1b[1m\x1b[48;2;102;50;122m\x1b[38;2;255;255;255m"
+#define STYLE_MODE_INSERT  "\x1b[1m\x1b[48;2;21;77;39m\x1b[38;2;255;255;255m"
+#define STYLE_MODE_RAPID   "\x1b[1m\x1b[48;2;181;99;29m\x1b[38;2;255;255;255m"
+#define STYLE_MODE_COMMAND "\x1b[1m\x1b[48;2;36;36;36m\x1b[38;2;255;255;255m"
+
+/* default cell background/foreground (used by :bg none / :fg none and cells
+ * without an explicit color); comment out either one to use the terminal's
+ * own default color for that component */
+#define STYLE_DEFAULT_BG   "\x1b[48;2;255;255;255m"
+#define STYLE_DEFAULT_FG   "\x1b[38;2;0;0;0m"
+
+/* named colors accepted by :bg and :fg, in addition to #rgb/#rrggbb/none;
+ * names are matched case-insensitively, ignoring '_' and '-' */
+#define NAMED_COLORS \
+	{ "black",          0,   0,   0   }, \
+	{ "white",          255, 255, 255 }, \
+	{ "gray",           128, 128, 128 }, \
+	{ "grey",           128, 128, 128 }, \
+	{ "darkgray",       64,  64,  64  }, \
+	{ "darkgrey",       64,  64,  64  }, \
+	{ "lightgray",      211, 211, 211 }, \
+	{ "lightgrey",      211, 211, 211 }, \
+	{ "red",            255, 0,   0   }, \
+	{ "darkred",        128, 0,   0   }, \
+	{ "lightred",       255, 153, 153 }, \
+	{ "ltred",          255, 153, 153 }, \
+	{ "litred",         255, 153, 153 }, \
+	{ "green",          0,   128, 0   }, \
+	{ "darkgreen",      0,   100, 0   }, \
+	{ "lightgreen",     144, 238, 144 }, \
+	{ "blue",           0,   0,   255 }, \
+	{ "darkblue",       0,   0,   128 }, \
+	{ "lightblue",      173, 216, 230 }, \
+	{ "ltblue",         173, 216, 230 }, \
+	{ "yellow",         255, 255, 0   }, \
+	{ "lightyellow",    255, 255, 153 }, \
+	{ "cyan",           0,   255, 255 }, \
+	{ "lightcyan",      224, 255, 255 }, \
+	{ "magenta",        255, 0,   255 }, \
+	{ "lightmagenta",   255, 153, 255 }, \
+	{ "orange",         255, 165, 0   }, \
+	{ "lightorange",    255, 204, 153 }, \
+	{ "purple",         128, 0,   128 }, \
+	{ "lightpurple",    216, 191, 216 }, \
+	{ "pink",           255, 192, 203 }, \
+	{ "brown",          165, 42,  42  }
 
 #endif
