@@ -21,6 +21,11 @@
 #define ASCII_PRINT_MIN   32
 #define ASCII_PRINT_MAX   127
 #define ESC_READ_TENTHS   1
+#define MOUSE_MODIFIER_MASK 0x1Cu /* Shift=4, Alt=8, Ctrl=16 */
+#define MOUSE_WHEEL_UP      64u
+#define MOUSE_WHEEL_DOWN    65u
+#define MOUSE_WHEEL_LEFT    66u
+#define MOUSE_WHEEL_RIGHT   67u
 
 static struct termios orig_termios;
 static int raw_active = 0;
@@ -302,9 +307,26 @@ term_read_key(Key *key)
 					} else if (fourth == ';') {
 						phase++;
 					} else if (fourth == 'M' || fourth == 'm') {
+						unsigned int wheel = button & ~MOUSE_MODIFIER_MASK;
+						int shift = (button & 4u) != 0;
+
 						key->row = (row > 0) ? (int)row - 1 : 0;
 						key->col = (col > 0) ? (int)col - 1 : 0;
-						if (fourth == 'm' || (button & 3u) == 3u)
+						if (wheel >= MOUSE_WHEEL_UP &&
+						    wheel <= MOUSE_WHEEL_RIGHT) {
+							if (fourth != 'M') {
+								key->type = KEY_NONE;
+							} else if (shift && wheel == MOUSE_WHEEL_UP) {
+								key->type = KEY_SCROLL_LEFT;
+							} else if (shift && wheel == MOUSE_WHEEL_DOWN) {
+								key->type = KEY_SCROLL_RIGHT;
+							} else {
+								key->type = (wheel == MOUSE_WHEEL_UP) ? KEY_SCROLL_UP :
+								            (wheel == MOUSE_WHEEL_DOWN) ? KEY_SCROLL_DOWN :
+								            (wheel == MOUSE_WHEEL_LEFT) ? KEY_SCROLL_LEFT :
+								            KEY_SCROLL_RIGHT;
+							}
+						} else if (fourth == 'm' || (button & 3u) == 3u)
 							key->type = KEY_MOUSE_RELEASE;
 						else if ((button & 32u) != 0)
 							key->type = KEY_MOUSE_DRAG;
